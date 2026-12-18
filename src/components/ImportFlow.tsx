@@ -124,6 +124,17 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
 
   async function save() {
     setBusy(true);
+    setError('');
+    try {
+      await saveRows();
+    } catch (e) {
+      setError(`השמירה נכשלה: ${(e as Error)?.message || String(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveRows() {
     const chosen = items.filter((r) => r.include);
     const now = Date.now();
     const txs: Transaction[] = chosen.map((r, i) => ({
@@ -173,7 +184,6 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
       setRemovedCats(removed);
     }
     setSaved(txs.length);
-    setBusy(false);
     setStep('done');
   }
 
@@ -347,8 +357,9 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
             })}
           </div>
           <div style={{ position: 'sticky', bottom: 0, background: '#fff', paddingTop: 10 }}>
+            {error && <p className="neg small">{error}</p>}
             <button className="btn" disabled={busy || included.length === 0} onClick={save}>
-              {busy ? 'שומר...' : `שמור ${included.length} תנועות`}
+              {busy ? 'שומר...' : included.length === 0 ? 'הכל כבר נמצא באפליקציה' : `שמור ${included.length} תנועות`}
             </button>
           </div>
         </>
