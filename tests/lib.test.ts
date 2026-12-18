@@ -155,3 +155,30 @@ describe('concurrency', () => {
     expect(await database.transactions.count()).toBe(2);
   });
 });
+
+describe('importer: files from other money apps', () => {
+  it('keeps the type and category written in the file', () => {
+    const rows = [
+      ['תאריך', 'סוג', 'קטגוריה', 'אמצעי תשלום', 'בית עסק / מקור', 'הערה', 'סכום חודשי', 'מטבע', 'תשלום', 'סכום מקורי'],
+      ['2026-01-05', 'הוצאה', 'בילויים', 'כרטיס אשראי', 'קולנוע', '', '-45', '₪', '', '45'],
+      ['2026-01-06', 'הכנסה', "צ'קים מאירוע", 'העברה לבנק', '', '', '5000', '₪', '', '5000'],
+      ['2026-01-07', 'הוצאה', 'גאדג׳טים', 'כרטיס אשראי', '', 'אוזניות', '-300', '₪', '', '300'],
+      ['2026-01-07', 'הוצאה', 'קפה', 'כרטיס אשראי', '', '', '-12', '₪', '', '12'],
+      ['2026-01-07', 'הוצאה', 'קפה', 'כרטיס אשראי', '', '', '-12', '₪', '', '12'],
+    ];
+    const m = detectColumns(rows)!;
+    expect(m).toMatchObject({ date: 0, type: 1, category: 2, description: 4, amount: 6, note: 5 });
+    const parsed = parseRows(rows, m, 'card', [], new Set());
+    expect(parsed.map((r) => [r.type, r.categoryName, r.description, r.amount])).toEqual([
+      ['expense', 'בילויים', 'קולנוע', 4500],
+      ['income', "צ'קים מאירוע", "צ'קים מאירוע", 500000],
+      ['expense', 'גאדג׳טים', 'אוזניות', 30000],
+      ['expense', 'קפה', 'קפה', 1200],
+      ['expense', 'קפה', 'קפה', 1200],
+    ]);
+    // Two identical coffees on the same day are both kept, and a second import finds both as duplicates.
+    expect(new Set(parsed.map((r) => r.importKey)).size).toBe(5);
+    const again = parseRows(rows, m, 'card', [], new Set(parsed.map((r) => r.importKey)));
+    expect(again.every((r) => r.duplicate)).toBe(true);
+  });
+});

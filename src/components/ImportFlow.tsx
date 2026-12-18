@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db, newId } from '../lib/db';
 import { longDate } from '../lib/dates';
 import { formatMoney } from '../lib/money';
-import { parseRows, pickSheet, readSpreadsheet, rulePattern, type ColumnMapping, type FileKind, type ImportRow, type Row } from '../lib/importer';
+import { guessIcon, parseRows, pickSheet, readSpreadsheet, rulePattern, type ColumnMapping, type FileKind, type ImportRow, type Row } from '../lib/importer';
 import type { Transaction } from '../lib/types';
 import { Field, Segmented, Sheet } from './ui';
 
@@ -19,6 +19,10 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(0);
+  /** "kind|name" of the categories that came from the file, when the file has its own categories. */
+  const [fileCategories, setFileCategories] = useState<string[]>([]);
+  const [onlyFileCategories, setOnlyFileCategories] = useState(true);
+  const [removedCats, setRemovedCats] = useState(0);
 
   async function onFile(file: File) {
     setError('');
@@ -50,8 +54,32 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
       setStep('map');
       return;
     }
+    const names = [
+      ...new Set(parsed.filter((p) => p.categoryName && p.type !== 'transfer').map((p) => `${p.type === 'income' ? 'income' : 'expense'}|${p.categoryName}`)),
+    ];
+    if (names.length) await applyFileCategories(parsed);
+    setFileCategories(names);
     setItems(parsed);
     setStep('review');
+  }
+
+  /** Uses the file's own categories: matches them by name and creates the ones that are missing. */
+  async function applyFileCategories(rows: ImportRow[]) {
+    const existing = await db.categories.toArray();
+    const key = (name: string, k: string) => `${k}|${name.trim()}`;
+    const byKey = new Map(existing.map((c) => [key(c.name, c.kind), c.id]));
+    let order = Math.max(0, ...existing.map((c) => c.order)) + 1;
+    for (const row of rows) {
+      if (!row.categoryName || row.type === 'transfer') continue;
+      const k = row.type === 'income' ? 'income' : 'expense';
+      let id = byKey.get(key(row.categoryName, k));
+      if (!id) {
+        id = newId();
+        await db.categories.add({ id, name: row.categoryName, icon: guessIcon(row.categoryName), kind: k, order: order++ });
+        byKey.set(key(row.categoryName, k), id);
+      }
+      row.categoryId = id;
+    }
   }
 
   function update(i: number, patch: Partial<ImportRow>) {
@@ -82,6 +110,7 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
       type: r.type,
       categoryId: r.type === 'transfer' ? undefined : r.categoryId,
       description: r.description,
+      note: r.note,
       source: 'import',
       importKey: r.importKey,
       createdAt: now + i,
@@ -103,6 +132,21 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
         else await db.rules.add({ id: newId(), pattern, categoryId });
       }
     });
+    if (fileCategories.length && onlyFileCategories) {
+      // Keep only the user's own categories: remove the starter ones that are empty and not in the file.
+      const keep = new Set(fileCategories);
+      const all = await db.categories.toArray();
+      let removed = 0;
+      for (const c of all) {
+        if (keep.has(`${c.kind}|${c.name}`)) continue;
+        const used = (await db.transactions.where('categoryId').equals(c.id).count()) + (await db.recurring.filter((r) => r.categoryId === c.id).count());
+        if (used === 0) {
+          await db.categories.delete(c.id);
+          removed++;
+        }
+      }
+      setRemovedCats(removed);
+    }
     setSaved(txs.length);
     setBusy(false);
     setStep('done');
@@ -202,6 +246,14 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
             נמצאו <b>{items.length}</b> שורות{dupes ? `, ${dupes} מהן כבר קיימות ולא יתווספו שוב` : ''}. בדוק קטגוריות ולחץ שמור.
             {uncategorized > 0 && <span className="muted"> ({uncategorized} בלי קטגוריה)</span>}
           </p>
+          {fileCategories.length > 0 && (
+            <label className="small" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginBottom: 8 }}>
+              <input type="checkbox" checked={onlyFileCategories} onChange={(e) => setOnlyFileCategories(e.target.checked)} style={{ width: 18, height: 18 }} />
+              <span>
+                להשאיר רק את הקטגוריות שלך מהקובץ ({fileCategories.length}). קטגוריות ההתחלה הריקות יימחקו.
+              </span>
+            </label>
+          )}
           <div>
             {items.map((r, i) => {
               const cats = categories.filter((c) => c.kind === (r.type === 'income' ? 'income' : 'expense'));
@@ -260,6 +312,12 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
         <div className="empty">
           <span className="e-ico">✅</span>
           נוספו {saved} תנועות.
+          {removedCats > 0 && (
+            <>
+              <br />
+              הוסרו {removedCats} קטגוריות התחלה ריקות.
+            </>
+          )}
           <br />
           בפעם הבאה האפליקציה תזכור את הקטגוריות שבחרת.
           <div className="mt">

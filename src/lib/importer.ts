@@ -16,6 +16,10 @@ export interface ColumnMapping {
   /** Separate debit / credit columns (bank statements). */
   debit?: number;
   credit?: number;
+  /** Files that already say "הוצאה/הכנסה" and the category (exports from other money apps). */
+  type?: number;
+  category?: number;
+  note?: number;
 }
 
 export interface ImportRow {
@@ -27,6 +31,9 @@ export interface ImportRow {
   /** Suggested handling; the user can change it before saving. */
   type: 'expense' | 'income' | 'transfer';
   categoryId?: string;
+  /** Category name as written in the file, when the file has a category column. */
+  categoryName?: string;
+  note?: string;
   importKey: string;
   duplicate: boolean;
   include: boolean;
@@ -64,6 +71,15 @@ export function detectColumns(rows: Row[]): ColumnMapping | null {
     const dateAny = date >= 0 ? date : findCol(header, ['תאריך']);
     if (dateAny < 0) continue;
     const description = findCol(header, DESC_KEYS);
+    const type = header.findIndex((h) => h === 'סוג' || h === 'סוגתנועה');
+    const category = header.findIndex((h) => h === 'קטגוריה');
+    if (type >= 0 && category >= 0) {
+      const amount = findCol(header, ['סכוםחודשי', ...AMOUNT_KEYS], (h) => h.includes('מקורי'));
+      const note = header.findIndex((h) => h === 'הערה' || h === 'הערות');
+      if (amount >= 0) {
+        return { headerRow: r, date: dateAny, description, amount, type, category, note: note >= 0 ? note : undefined };
+      }
+    }
     if (description < 0) continue;
     const debit = findCol(header, DEBIT_KEYS, (h) => h.includes('תאריך') || h.includes('סכום'));
     const credit = findCol(header, CREDIT_KEYS, (h) => h.includes('תאריך') || h.includes('סכום'));
@@ -121,6 +137,11 @@ export function parseRows(
     const row = rows[r] ?? [];
     const date = parseDateCell(row[mapping.date]);
     if (!date) continue;
+    if (mapping.type != null && mapping.category != null) {
+      const parsed = parseCategorizedRow(row, mapping, date);
+      if (parsed) pushRow(parsed);
+      continue;
+    }
     const description = normalizeDescription(String(row[mapping.description] ?? ''));
     if (!description) continue;
 
@@ -139,36 +160,89 @@ export function parseRows(
     if (signed == null || signed === 0) continue;
 
     const direction = signed < 0 ? 'out' : 'in';
-    const amount = Math.abs(signed);
-    const baseKey = `${date}|${amount}|${description}`;
-    const n = (seen.get(baseKey) ?? 0) + 1;
-    seen.set(baseKey, n);
-    const importKey = `${baseKey}|${n}`;
-
     let type: ImportRow['type'] = direction === 'out' ? 'expense' : 'income';
     if (kind === 'bank' && direction === 'out' && isCardCharge(description)) type = 'transfer';
-
-    const duplicate = existingKeys.has(importKey);
-    out.push({
+    pushRow({
       date,
       description,
-      amount,
+      amount: Math.abs(signed),
       direction,
       type,
       categoryId: type === 'transfer' ? undefined : suggestCategory(description, rules),
-      importKey,
-      duplicate,
-      include: !duplicate,
     });
   }
   return out;
+
+  function pushRow(r: Omit<ImportRow, 'importKey' | 'duplicate' | 'include'>) {
+    const baseKey = `${r.date}|${r.amount}|${r.description}`;
+    const n = (seen.get(baseKey) ?? 0) + 1;
+    seen.set(baseKey, n);
+    const importKey = `${baseKey}|${n}`;
+    const duplicate = existingKeys.has(importKey);
+    out.push({ ...r, importKey, duplicate, include: !duplicate });
+  }
+}
+
+function parseCategorizedRow(row: Row, mapping: ColumnMapping, date: string): Omit<ImportRow, 'importKey' | 'duplicate' | 'include'> | null {
+  const signed = parseMoney(row[mapping.amount!]);
+  if (signed == null || signed === 0) return null;
+  // Text is kept as the user wrote it (quotes included, e.g. "צ'קים"); only spaces and direction marks are cleaned.
+  const clean = (v: Cell) => String(v ?? '').replace(/[\u200e\u200f]/g, '').replace(/\s+/g, ' ').trim();
+  const typeText = clean(row[mapping.type!]);
+  const categoryName = clean(row[mapping.category!]) || undefined;
+  const note = mapping.note != null ? clean(row[mapping.note]) || undefined : undefined;
+  const business = mapping.description >= 0 ? clean(row[mapping.description]) : '';
+  let type: ImportRow['type'];
+  if (typeText.includes('הכנס')) type = 'income';
+  else if (typeText.includes('הוצא')) type = 'expense';
+  else if (typeText.includes('העבר')) type = 'transfer';
+  else type = signed < 0 ? 'expense' : 'income';
+  return {
+    date,
+    description: business || note || categoryName || (type === 'income' ? 'הכנסה' : 'הוצאה'),
+    note: business && note ? note : undefined,
+    amount: Math.abs(signed),
+    direction: type === 'income' ? 'in' : 'out',
+    type,
+    categoryName,
+  };
+}
+
+/** A fitting icon for a category name that came from a file. */
+export function guessIcon(name: string): string {
+  const table: [RegExp, string][] = [
+    [/משכורת|שכר/, '💼'],
+    [/אירוע|צ'קים|מתנ/, '🎉'],
+    [/חיות|כלב|חתול|וטרינר/, '🐶'],
+    [/דלק/, '⛽'],
+    [/רכב|טסט|מוסך/, '🚗'],
+    [/סיגר|טבק/, '🚬'],
+    [/מאפ|לחם|עוג/, '🥐'],
+    [/מיס|ארנונה|ביטוח לאומי/, '🧾'],
+    [/נופש|חופש|טיול/, '🏖️'],
+    [/אינטרנט|סלולר|טלפון|תקשורת/, '📶'],
+    [/חינוך|לימוד|קורס/, '🎓'],
+    [/שכירות|משכנתא|דיור/, '🏠'],
+    [/בריאות|רופא|תרופ/, '💊'],
+    [/טיפוח|תספורת|קוסמטיק/, '💇'],
+    [/סופר|מכולת/, '🛒'],
+    [/אוכל|מסעד|קפה/, '🍔'],
+    [/בגד|ביגוד/, '👕'],
+    [/בילוי|מסיב/, '🎉'],
+    [/ביטוח/, '🛡️'],
+    [/קניות/, '🛍️'],
+  ];
+  return table.find(([re]) => re.test(name))?.[1] ?? '📦';
 }
 
 /** Reads every sheet of an Excel/CSV file into rows of cells. */
 export async function readSpreadsheet(file: File): Promise<{ name: string; rows: Row[] }[]> {
   const XLSX = await import('xlsx');
-  const data = await file.arrayBuffer();
-  const wb = XLSX.read(data, { type: 'array', cellDates: true });
+  const isCsv = /\.csv$/i.test(file.name) || file.type === 'text/csv';
+  // CSV is decoded as UTF-8 text first (Hebrew breaks otherwise) and kept as plain strings.
+  const wb = isCsv
+    ? XLSX.read((await file.text()).replace(/^\uFEFF/, ''), { type: 'string', raw: true })
+    : XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
   return wb.SheetNames.map((name) => ({
     name,
     rows: XLSX.utils.sheet_to_json<Row>(wb.Sheets[name], { header: 1, raw: true, defval: null }),
