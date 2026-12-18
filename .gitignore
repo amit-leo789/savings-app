@@ -4,3 +4,10 @@ dev-dist
 *.local
 test-results
 *.tsbuildinfo
+
+# Personal data must never be committed: bank/card exports, backups, Excel exports
+*.xlsx
+*.xls
+*.csv
+גיבוי-*.json
+*backup*.json
