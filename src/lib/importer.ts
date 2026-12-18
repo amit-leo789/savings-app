@@ -1,0 +1,187 @@
+import { parseDateCell } from './dates';
+import { parseMoney } from './money';
+import type { CategoryRule } from './types';
+
+export type Cell = string | number | boolean | Date | null | undefined;
+export type Row = Cell[];
+
+export type FileKind = 'bank' | 'card';
+
+export interface ColumnMapping {
+  headerRow: number;
+  date: number;
+  description: number;
+  /** Single signed amount column. */
+  amount?: number;
+  /** Separate debit / credit columns (bank statements). */
+  debit?: number;
+  credit?: number;
+}
+
+export interface ImportRow {
+  date: string;
+  description: string;
+  /** Positive agorot. */
+  amount: number;
+  direction: 'out' | 'in';
+  /** Suggested handling; the user can change it before saving. */
+  type: 'expense' | 'income' | 'transfer';
+  categoryId?: string;
+  importKey: string;
+  duplicate: boolean;
+  include: boolean;
+}
+
+const norm = (v: Cell) =>
+  String(v ?? '')
+    .replace(/["'״׳\s\u200e\u200f]/g, '')
+    .toLowerCase();
+
+const DATE_PREFERRED = ['תאריךעסקה', 'תאריךרכישה', 'תאריךהעסקה', 'תאריך'];
+const DESC_KEYS = ['שםביתהעסק', 'ביתעסק', 'תיאורהפעולה', 'תיאור', 'פרטים', 'הפעולה', 'שםהעסק', 'description'];
+const AMOUNT_KEYS = ['סכוםחיוב', 'סכוםהחיוב', 'סכוםבשח', 'סכוםחיובבשח', 'סכום', 'amount'];
+const DEBIT_KEYS = ['בחובה', 'חובה', 'חיוב'];
+const CREDIT_KEYS = ['בזכות', 'זכות', 'זיכוי'];
+
+function findCol(header: string[], keys: string[], exclude: (h: string) => boolean = () => false): number {
+  for (const key of keys) {
+    const exact = header.findIndex((h) => h === key && !exclude(h));
+    if (exact >= 0) return exact;
+  }
+  for (const key of keys) {
+    const partial = header.findIndex((h) => h.includes(key) && !exclude(h));
+    if (partial >= 0) return partial;
+  }
+  return -1;
+}
+
+/** Looks for the header row and guesses which column holds what. */
+export function detectColumns(rows: Row[]): ColumnMapping | null {
+  const limit = Math.min(rows.length, 40);
+  for (let r = 0; r < limit; r++) {
+    const header = (rows[r] ?? []).map(norm);
+    const date = findCol(header, DATE_PREFERRED, (h) => h.includes('ערך') || h.includes('חיוב'));
+    const dateAny = date >= 0 ? date : findCol(header, ['תאריך']);
+    if (dateAny < 0) continue;
+    const description = findCol(header, DESC_KEYS);
+    if (description < 0) continue;
+    const debit = findCol(header, DEBIT_KEYS, (h) => h.includes('תאריך') || h.includes('סכום'));
+    const credit = findCol(header, CREDIT_KEYS, (h) => h.includes('תאריך') || h.includes('סכום'));
+    if (debit >= 0 && credit >= 0) {
+      return { headerRow: r, date: dateAny, description, debit, credit };
+    }
+    const amount = findCol(header, AMOUNT_KEYS, (h) => h.includes('עסקהמקורי') || h.includes('מקורי'));
+    const amountAny = amount >= 0 ? amount : findCol(header, AMOUNT_KEYS);
+    if (amountAny >= 0) return { headerRow: r, date: dateAny, description, amount: amountAny };
+  }
+  return null;
+}
+
+const CARD_CHARGE = /ישראכרט|ישרכרט|isracard|כרטיסי? ?אשראי|כאל|ויזה|מקס איט|max|לאומי ?קארד|אמריקן ?אקספרס|דיינרס|מסטרקארד/i;
+
+export function isCardCharge(description: string): boolean {
+  return CARD_CHARGE.test(description);
+}
+
+export function normalizeDescription(s: string): string {
+  return s
+    .replace(/[\u200e\u200f"'״׳]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** The part of a description used as a learned rule: drops branch numbers and dates. */
+export function rulePattern(description: string): string {
+  return normalizeDescription(description)
+    .replace(/[\d/.\-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+export function suggestCategory(description: string, rules: CategoryRule[]): string | undefined {
+  const d = normalizeDescription(description).toLowerCase();
+  let best: CategoryRule | undefined;
+  for (const r of rules) {
+    if (r.pattern && d.includes(r.pattern) && (!best || r.pattern.length > best.pattern.length)) best = r;
+  }
+  return best?.categoryId;
+}
+
+export function parseRows(
+  rows: Row[],
+  mapping: ColumnMapping,
+  kind: FileKind,
+  rules: CategoryRule[],
+  existingKeys: Set<string>,
+): ImportRow[] {
+  const out: ImportRow[] = [];
+  const seen = new Map<string, number>();
+  for (let r = mapping.headerRow + 1; r < rows.length; r++) {
+    const row = rows[r] ?? [];
+    const date = parseDateCell(row[mapping.date]);
+    if (!date) continue;
+    const description = normalizeDescription(String(row[mapping.description] ?? ''));
+    if (!description) continue;
+
+    let signed: number | null = null;
+    if (mapping.debit != null && mapping.credit != null) {
+      const debit = parseMoney(row[mapping.debit]) ?? 0;
+      const credit = parseMoney(row[mapping.credit]) ?? 0;
+      if (!debit && !credit) continue;
+      signed = credit - debit; // negative = money out
+    } else if (mapping.amount != null) {
+      const v = parseMoney(row[mapping.amount]);
+      if (v == null || v === 0) continue;
+      // Card statements list charges as positive numbers; bank statements use negative for money out.
+      signed = kind === 'card' ? -v : v;
+    }
+    if (signed == null || signed === 0) continue;
+
+    const direction = signed < 0 ? 'out' : 'in';
+    const amount = Math.abs(signed);
+    const baseKey = `${date}|${amount}|${description}`;
+    const n = (seen.get(baseKey) ?? 0) + 1;
+    seen.set(baseKey, n);
+    const importKey = `${baseKey}|${n}`;
+
+    let type: ImportRow['type'] = direction === 'out' ? 'expense' : 'income';
+    if (kind === 'bank' && direction === 'out' && isCardCharge(description)) type = 'transfer';
+
+    const duplicate = existingKeys.has(importKey);
+    out.push({
+      date,
+      description,
+      amount,
+      direction,
+      type,
+      categoryId: type === 'transfer' ? undefined : suggestCategory(description, rules),
+      importKey,
+      duplicate,
+      include: !duplicate,
+    });
+  }
+  return out;
+}
+
+/** Reads every sheet of an Excel/CSV file into rows of cells. */
+export async function readSpreadsheet(file: File): Promise<{ name: string; rows: Row[] }[]> {
+  const XLSX = await import('xlsx');
+  const data = await file.arrayBuffer();
+  const wb = XLSX.read(data, { type: 'array', cellDates: true });
+  return wb.SheetNames.map((name) => ({
+    name,
+    rows: XLSX.utils.sheet_to_json<Row>(wb.Sheets[name], { header: 1, raw: true, defval: null }),
+  }));
+}
+
+/** Picks the sheet whose header can be recognized and that has the most data rows. */
+export function pickSheet(sheets: { name: string; rows: Row[] }[]): { index: number; mapping: ColumnMapping | null } {
+  let best = { index: 0, mapping: null as ColumnMapping | null, count: -1 };
+  sheets.forEach((s, index) => {
+    const mapping = detectColumns(s.rows);
+    const count = mapping ? s.rows.length - mapping.headerRow : -1;
+    if (count > best.count) best = { index, mapping, count };
+  });
+  return { index: best.index, mapping: best.mapping };
+}

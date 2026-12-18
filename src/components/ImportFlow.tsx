@@ -1,0 +1,274 @@
+import { useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { db, newId } from '../lib/db';
+import { longDate } from '../lib/dates';
+import { formatMoney } from '../lib/money';
+import { parseRows, pickSheet, readSpreadsheet, rulePattern, type ColumnMapping, type FileKind, type ImportRow, type Row } from '../lib/importer';
+import type { Transaction } from '../lib/types';
+import { Field, Segmented, Sheet } from './ui';
+
+type Step = 'pick' | 'map' | 'review' | 'done';
+
+export function ImportFlow({ onClose }: { onClose: () => void }) {
+  const categories = useLiveQuery(() => db.categories.orderBy('order').toArray(), []) ?? [];
+  const [kind, setKind] = useState<FileKind>('card');
+  const [step, setStep] = useState<Step>('pick');
+  const [rows, setRows] = useState<Row[]>([]);
+  const [mapping, setMapping] = useState<ColumnMapping | null>(null);
+  const [items, setItems] = useState<ImportRow[]>([]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(0);
+
+  async function onFile(file: File) {
+    setError('');
+    setBusy(true);
+    try {
+      const sheets = await readSpreadsheet(file);
+      const { index, mapping: m } = pickSheet(sheets);
+      setRows(sheets[index].rows);
+      if (m) {
+        setMapping(m);
+        await buildPreview(sheets[index].rows, m);
+      } else {
+        setMapping({ headerRow: 0, date: 0, description: 1, amount: 2 });
+        setStep('map');
+      }
+    } catch (e) {
+      setError(`לא הצלחתי לקרוא את הקובץ: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function buildPreview(r: Row[], m: ColumnMapping) {
+    const rules = await db.rules.toArray();
+    const keys = new Set((await db.transactions.where('importKey').above('').keys()) as string[]);
+    const parsed = parseRows(r, m, kind, rules, keys);
+    if (!parsed.length) {
+      setError('לא נמצאו שורות עם תאריך וסכום. בדוק שבחרת את העמודות הנכונות.');
+      setStep('map');
+      return;
+    }
+    setItems(parsed);
+    setStep('review');
+  }
+
+  function update(i: number, patch: Partial<ImportRow>) {
+    setItems((prev) => {
+      const next = [...prev];
+      next[i] = { ...next[i], ...patch };
+      // Choosing a category also fills it in for other rows of the same business that have none yet.
+      if (patch.categoryId) {
+        const pattern = rulePattern(next[i].description);
+        next.forEach((row, j) => {
+          if (j !== i && !row.categoryId && row.type === next[i].type && rulePattern(row.description) === pattern) {
+            next[j] = { ...row, categoryId: patch.categoryId };
+          }
+        });
+      }
+      return next;
+    });
+  }
+
+  async function save() {
+    setBusy(true);
+    const chosen = items.filter((r) => r.include);
+    const now = Date.now();
+    const txs: Transaction[] = chosen.map((r, i) => ({
+      id: newId(),
+      date: r.date,
+      amount: r.amount,
+      type: r.type,
+      categoryId: r.type === 'transfer' ? undefined : r.categoryId,
+      description: r.description,
+      source: 'import',
+      importKey: r.importKey,
+      createdAt: now + i,
+    }));
+    const rules = await db.rules.toArray();
+    const byPattern = new Map(rules.map((r) => [r.pattern, r]));
+    const ruleUpdates = new Map<string, string>();
+    for (const r of chosen) {
+      if (!r.categoryId || r.type === 'transfer') continue;
+      const pattern = rulePattern(r.description);
+      if (pattern.length < 2) continue;
+      if (byPattern.get(pattern)?.categoryId !== r.categoryId) ruleUpdates.set(pattern, r.categoryId);
+    }
+    await db.transaction('rw', db.transactions, db.rules, async () => {
+      await db.transactions.bulkAdd(txs);
+      for (const [pattern, categoryId] of ruleUpdates) {
+        const existing = byPattern.get(pattern);
+        if (existing) await db.rules.update(existing.id, { categoryId });
+        else await db.rules.add({ id: newId(), pattern, categoryId });
+      }
+    });
+    setSaved(txs.length);
+    setBusy(false);
+    setStep('done');
+  }
+
+  const included = items.filter((r) => r.include);
+  const dupes = items.filter((r) => r.duplicate).length;
+  const uncategorized = included.filter((r) => r.type !== 'transfer' && !r.categoryId).length;
+  const header = mapping ? (rows[mapping.headerRow] ?? []) : [];
+  const colOptions = header.map((h, i) => ({ i, label: `${i + 1}: ${String(h ?? '').slice(0, 24) || '(ריק)'}` }));
+
+  return (
+    <Sheet title="ייבוא מאקסל" onClose={onClose}>
+      {step === 'pick' && (
+        <>
+          <Field label="איזה קובץ זה?">
+            <Segmented
+              value={kind}
+              onChange={setKind}
+              options={[
+                { value: 'card', label: 'פירוט אשראי (ישראכרט)' },
+                { value: 'bank', label: 'עו"ש (פועלים)' },
+              ]}
+            />
+          </Field>
+          <p className="small muted">
+            {kind === 'card'
+              ? 'באתר או באפליקציה של ישראכרט: פירוט עסקאות, בחר חודש, ואז ייצוא לאקסל. שמור את הקובץ ב"קבצים" ובחר אותו כאן.'
+              : 'באתר של בנק הפועלים: עובר ושב, בחר תקופה, ואז ייצוא לאקסל. החיוב החודשי של ישראכרט יסומן לבד כהעברה, כדי שההוצאות לא ייספרו פעמיים.'}
+          </p>
+          <label className="btn" style={{ display: 'block', textAlign: 'center' }}>
+            {busy ? 'קורא...' : 'בחר קובץ'}
+            <input
+              type="file"
+              hidden
+              accept=".xlsx,.xls,.csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) onFile(f);
+              }}
+            />
+          </label>
+          {error && <p className="neg small">{error}</p>}
+        </>
+      )}
+
+      {step === 'map' && mapping && (
+        <>
+          <p className="small">לא זיהיתי את העמודות לבד. עזור לי פעם אחת:</p>
+          <Field label="באיזו שורה נמצאות הכותרות?">
+            <select className="input" value={mapping.headerRow} onChange={(e) => setMapping({ ...mapping, headerRow: Number(e.target.value) })}>
+              {rows.slice(0, 40).map((r, i) => (
+                <option key={i} value={i}>
+                  {i + 1}: {r.filter((c) => c != null && c !== '').map(String).join(' | ').slice(0, 60) || '(שורה ריקה)'}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <div className="row2">
+            <Field label="עמודת תאריך">
+              <select className="input" value={mapping.date} onChange={(e) => setMapping({ ...mapping, date: Number(e.target.value) })}>
+                {colOptions.map((o) => <option key={o.i} value={o.i}>{o.label}</option>)}
+              </select>
+            </Field>
+            <Field label="עמודת תיאור">
+              <select className="input" value={mapping.description} onChange={(e) => setMapping({ ...mapping, description: Number(e.target.value) })}>
+                {colOptions.map((o) => <option key={o.i} value={o.i}>{o.label}</option>)}
+              </select>
+            </Field>
+          </div>
+          <Field label="עמודת סכום">
+            <select
+              className="input"
+              value={mapping.amount ?? ''}
+              onChange={(e) => setMapping({ ...mapping, amount: Number(e.target.value), debit: undefined, credit: undefined })}
+            >
+              {colOptions.map((o) => <option key={o.i} value={o.i}>{o.label}</option>)}
+            </select>
+          </Field>
+          {error && <p className="neg small">{error}</p>}
+          <button
+            className="btn"
+            onClick={() => {
+              setError('');
+              buildPreview(rows, mapping);
+            }}
+          >
+            המשך
+          </button>
+        </>
+      )}
+
+      {step === 'review' && (
+        <>
+          <p className="small">
+            נמצאו <b>{items.length}</b> שורות{dupes ? `, ${dupes} מהן כבר קיימות ולא יתווספו שוב` : ''}. בדוק קטגוריות ולחץ שמור.
+            {uncategorized > 0 && <span className="muted"> ({uncategorized} בלי קטגוריה)</span>}
+          </p>
+          <div>
+            {items.map((r, i) => {
+              const cats = categories.filter((c) => c.kind === (r.type === 'income' ? 'income' : 'expense'));
+              return (
+                <div key={r.importKey} className={`import-row ${r.include ? '' : 'off'}`}>
+                  <input type="checkbox" checked={r.include} onChange={(e) => update(i, { include: e.target.checked })} aria-label="לכלול" />
+                  <div>
+                    <div className="ir-top">
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.description}</span>
+                      <span className={`ltr ${r.direction === 'in' ? 'pos' : ''}`}>
+                        {r.direction === 'in' ? '+' : '-'}
+                        {formatMoney(r.amount)}
+                      </span>
+                    </div>
+                    <div className="small muted">
+                      {longDate(r.date)}
+                      {r.duplicate && <span className="tag" style={{ marginInlineStart: 6 }}>כבר קיים</span>}
+                    </div>
+                    <div className="ir-controls">
+                      <select
+                        className="input"
+                        value={r.type}
+                        onChange={(e) => update(i, { type: e.target.value as ImportRow['type'], categoryId: undefined })}
+                      >
+                        <option value="expense">הוצאה</option>
+                        <option value="income">הכנסה</option>
+                        <option value="transfer">העברה (לא נספר)</option>
+                      </select>
+                      {r.type !== 'transfer' ? (
+                        <select className="input" value={r.categoryId ?? ''} onChange={(e) => update(i, { categoryId: e.target.value || undefined })}>
+                          <option value="">קטגוריה...</option>
+                          {cats.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.icon} {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span />
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div style={{ position: 'sticky', bottom: 0, background: '#fff', paddingTop: 10 }}>
+            <button className="btn" disabled={busy || included.length === 0} onClick={save}>
+              {busy ? 'שומר...' : `שמור ${included.length} תנועות`}
+            </button>
+          </div>
+        </>
+      )}
+
+      {step === 'done' && (
+        <div className="empty">
+          <span className="e-ico">✅</span>
+          נוספו {saved} תנועות.
+          <br />
+          בפעם הבאה האפליקציה תזכור את הקטגוריות שבחרת.
+          <div className="mt">
+            <button className="btn" onClick={onClose}>
+              סגור
+            </button>
+          </div>
+        </div>
+      )}
+    </Sheet>
+  );
+}
