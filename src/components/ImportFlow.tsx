@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db, newId } from '../lib/db';
 import { longDate } from '../lib/dates';
 import { formatMoney } from '../lib/money';
-import { guessIcon, parseRows, pickSheet, readSpreadsheet, rulePattern, type ColumnMapping, type FileKind, type ImportRow, type Row } from '../lib/importer';
+import { guessIcon, parseRows, parseTextTable, pickSheet, readSpreadsheet, rulePattern, type ColumnMapping, type FileKind, type ImportRow, type Row, type Sheet as TableSheet } from '../lib/importer';
 import type { Transaction } from '../lib/types';
 import { Field, Segmented, Sheet } from './ui';
 
@@ -24,11 +24,32 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
   const [onlyFileCategories, setOnlyFileCategories] = useState(true);
   const [removedCats, setRemovedCats] = useState(0);
 
+  const [pasted, setPasted] = useState('');
+
   async function onFile(file: File) {
+    await load(() => readSpreadsheet(file));
+  }
+
+  async function onPaste(text: string) {
+    if (!text.trim()) return setError('לא הודבק כלום. העתק את הטקסט ונסה שוב.');
+    await load(() => parseTextTable(text));
+  }
+
+  async function pasteFromClipboard() {
+    try {
+      const text = await navigator.clipboard.readText();
+      setPasted(text);
+      await onPaste(text);
+    } catch {
+      setError('לא הצלחתי לקרוא מההעתקה. לחץ לחיצה ארוכה בתיבה למטה ובחר "הדבק".');
+    }
+  }
+
+  async function load(read: () => Promise<TableSheet[]>) {
     setError('');
     setBusy(true);
     try {
-      const sheets = await readSpreadsheet(file);
+      const sheets = await read();
       const { index, mapping: m } = pickSheet(sheets);
       setRows(sheets[index].rows);
       if (m) {
@@ -39,7 +60,7 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
         setStep('map');
       }
     } catch (e) {
-      setError(`לא הצלחתי לקרוא את הקובץ: ${(e as Error).message}`);
+      setError(`לא הצלחתי לקרוא את זה: ${(e as Error).message}`);
     } finally {
       setBusy(false);
     }
@@ -159,7 +180,7 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
   const colOptions = header.map((h, i) => ({ i, label: `${i + 1}: ${String(h ?? '').slice(0, 24) || '(ריק)'}` }));
 
   return (
-    <Sheet title="ייבוא מאקסל" onClose={onClose}>
+    <Sheet title="ייבוא נתונים" onClose={onClose}>
       {step === 'pick' && (
         <>
           <Field label="איזה קובץ זה?">
@@ -182,7 +203,6 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
             <input
               type="file"
               hidden
-              accept=".xlsx,.xls,.csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 e.target.value = '';
@@ -190,6 +210,28 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
               }}
             />
           </label>
+
+          <div className="card mt" style={{ background: 'var(--bg)', boxShadow: 'none' }}>
+            <h2>או: הדבקת טקסט</h2>
+            <p className="small muted">העתקת טבלה (למשל CSV מאתר אחר)? הדבק אותה כאן.</p>
+            <button className="btn secondary" style={{ background: "#fff", border: "1px solid var(--line)" }} disabled={busy} onClick={pasteFromClipboard}>
+              📋 הדבק ממה שהעתקתי
+            </button>
+            <textarea
+              className="input mt"
+              rows={4}
+              dir="auto"
+              placeholder="או לחיצה ארוכה כאן ← הדבק"
+              value={pasted}
+              onChange={(e) => setPasted(e.target.value)}
+              style={{ fontSize: 13 }}
+            />
+            {pasted.trim() && (
+              <button className="btn mt" disabled={busy} onClick={() => onPaste(pasted)}>
+                {busy ? 'קורא...' : 'המשך'}
+              </button>
+            )}
+          </div>
           {error && <p className="neg small">{error}</p>}
         </>
       )}

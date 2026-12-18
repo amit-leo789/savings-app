@@ -236,13 +236,23 @@ export function guessIcon(name: string): string {
 }
 
 /** Reads every sheet of an Excel/CSV file into rows of cells. */
-export async function readSpreadsheet(file: File): Promise<{ name: string; rows: Row[] }[]> {
+export type Sheet = { name: string; rows: Row[] };
+
+export async function readSpreadsheet(file: File): Promise<Sheet[]> {
+  const isText = /\.(csv|txt|tsv)$/i.test(file.name) || file.type.startsWith('text/');
+  // Text files are decoded as UTF-8 first (Hebrew breaks otherwise) and kept as plain strings.
+  if (isText) return parseTextTable(await file.text());
   const XLSX = await import('xlsx');
-  const isCsv = /\.csv$/i.test(file.name) || file.type === 'text/csv';
-  // CSV is decoded as UTF-8 text first (Hebrew breaks otherwise) and kept as plain strings.
-  const wb = isCsv
-    ? XLSX.read((await file.text()).replace(/^\uFEFF/, ''), { type: 'string', raw: true })
-    : XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
+  return toSheets(XLSX, XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true }));
+}
+
+/** Reads CSV (or tab separated) text that was pasted or loaded from a text file. */
+export async function parseTextTable(text: string): Promise<Sheet[]> {
+  const XLSX = await import('xlsx');
+  return toSheets(XLSX, XLSX.read(text.replace(/^\uFEFF/, '').trim(), { type: 'string', raw: true }));
+}
+
+function toSheets(XLSX: typeof import('xlsx'), wb: import('xlsx').WorkBook): Sheet[] {
   return wb.SheetNames.map((name) => ({
     name,
     rows: XLSX.utils.sheet_to_json<Row>(wb.Sheets[name], { header: 1, raw: true, defval: null }),
@@ -250,7 +260,7 @@ export async function readSpreadsheet(file: File): Promise<{ name: string; rows:
 }
 
 /** Picks the sheet whose header can be recognized and that has the most data rows. */
-export function pickSheet(sheets: { name: string; rows: Row[] }[]): { index: number; mapping: ColumnMapping | null } {
+export function pickSheet(sheets: Sheet[]): { index: number; mapping: ColumnMapping | null } {
   let best = { index: 0, mapping: null as ColumnMapping | null, count: -1 };
   sheets.forEach((s, index) => {
     const mapping = detectColumns(s.rows);
