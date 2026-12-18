@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MoneyDB } from '../src/lib/db';
 import { addInstallments, addTransaction, deleteTransaction, generateRecurring, stopRecurring } from '../src/lib/ops';
-import { debtRemaining, netWorth, summarizeMonth, totalsByGroup } from '../src/lib/calc';
+import { averageOfActiveMonths, daysCounted, DEBT_CATEGORY_ID, debtRemaining, netWorth, savingsRate, summarizeMonth, totalsByGroup } from '../src/lib/calc';
 import { parseMoney, splitInstallments } from '../src/lib/money';
 import { addMonths, parseDateCell } from '../src/lib/dates';
 import { detectColumns, guessIcon, parseRows, rulePattern } from '../src/lib/importer';
@@ -224,5 +224,49 @@ describe('icons for new categories', () => {
     expect(guessIcon('מגזין')).toBe('📦');
     expect(guessIcon('גן ילדים')).toBe('🧸');
     expect(guessIcon('משכורת')).toBe('💼');
+  });
+});
+
+describe('spending comparison', () => {
+  const month = (income: number, expenses: number) => ({ income, expenses, saved: 0, debtPaid: 0, balance: income - expenses, byCategory: [] });
+
+  it('counts days so far in the current month and all days in past months', () => {
+    expect(daysCounted('2026-12', '2026-12-18')).toBe(18);
+    expect(daysCounted('2026-11', '2026-12-18')).toBe(30);
+    expect(daysCounted('2026-02', '2026-12-18')).toBe(28);
+    expect(daysCounted('2027-01', '2026-12-18')).toBe(0);
+  });
+
+  it('savings rate is the share of income not spent', () => {
+    expect(savingsRate(month(1000000, 750000))).toBe(25);
+    expect(savingsRate(month(100000, 150000))).toBe(-50);
+    expect(savingsRate(month(0, 5000))).toBeNull();
+  });
+
+  it('averages only months that have data', () => {
+    const empty = month(0, 0);
+    const avg = averageOfActiveMonths([empty, empty, month(1000000, 600000), month(1000000, 800000)]);
+    expect(avg).toEqual({ expenses: 700000, rate: 30, months: 2 });
+    expect(averageOfActiveMonths([empty])).toEqual({ expenses: 0, rate: null, months: 0 });
+  });
+});
+
+describe('debt payments as expenses (setting)', () => {
+  it('moves debt payments into expenses without subtracting them twice', () => {
+    const base = { description: '', source: 'manual' as const, createdAt: 0 };
+    const txs = [
+      { ...base, id: '1', date: '2026-12-01', amount: 1000000, type: 'income' as const },
+      { ...base, id: '2', date: '2026-12-02', amount: 300000, type: 'expense' as const, categoryId: 'food' },
+      { ...base, id: '3', date: '2026-12-03', amount: 200000, type: 'debt' as const, debtId: 'd' },
+    ];
+    const off = summarizeMonth(txs);
+    const on = summarizeMonth(txs, { debtAsExpense: true });
+    expect(off).toMatchObject({ expenses: 300000, debtPaid: 200000, balance: 500000 });
+    expect(on).toMatchObject({ expenses: 500000, debtPaid: 200000, balance: 500000 });
+    expect(on.byCategory).toEqual([
+      { categoryId: 'food', total: 300000 },
+      { categoryId: DEBT_CATEGORY_ID, total: 200000 },
+    ]);
+    expect(savingsRate(on)).toBe(50);
   });
 });

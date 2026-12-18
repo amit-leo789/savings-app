@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../lib/db';
 import { summarizeMonth } from '../lib/calc';
+import { useDebtAsExpense } from '../lib/useSettings';
 import { endOfMonth, longDate, monthLabel, shiftMonth } from '../lib/dates';
 import { formatMoney } from '../lib/money';
 import type { Transaction } from '../lib/types';
@@ -25,7 +26,8 @@ export function Home({ month, setMonth, onImport }: { month: string; setMonth: (
   const catById = new Map(categories.map((c) => [c.id, c]));
   const savById = new Map(savings.map((s) => [s.id, `${s.type} ${s.provider}`]));
   const debtById = new Map(debts.map((d) => [d.id, d.name]));
-  const s = summarizeMonth(txs);
+  const debtAsExpense = useDebtAsExpense();
+  const s = summarizeMonth(txs, { debtAsExpense });
 
   const q = filter.trim();
   const shown = q
@@ -62,8 +64,8 @@ export function Home({ month, setMonth, onImport }: { month: string; setMonth: (
             <b className="ltr">{formatMoney(s.expenses)}</b>
           </div>
           <div>
-            <span>חיסכון וחובות</span>
-            <b className="ltr">{formatMoney(s.saved + s.debtPaid)}</b>
+            <span>{debtAsExpense ? 'חיסכון' : 'חיסכון וחובות'}</span>
+            <b className="ltr">{formatMoney(debtAsExpense ? s.saved : s.saved + s.debtPaid)}</b>
           </div>
         </div>
       </div>

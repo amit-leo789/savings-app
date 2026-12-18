@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../lib/db';
-import { summarizeMonth, totalsByGroup, type MonthSummary } from '../lib/calc';
-import { endOfMonth, monthLabel, shiftMonth } from '../lib/dates';
+import { averageOfActiveMonths, daysCounted, DEBT_CATEGORY_ID, savingsRate, summarizeMonth, totalsByGroup, type MonthSummary } from '../lib/calc';
+import { useDebtAsExpense } from '../lib/useSettings';
+import { daysInMonth, endOfMonth, monthLabel, shiftMonth, today } from '../lib/dates';
 import { formatMoney } from '../lib/money';
 import { Empty, MonthNav, Segmented } from '../components/ui';
 
@@ -10,7 +11,7 @@ const SHORT_MONTHS = ['ינו', 'פבר', 'מרץ', 'אפר', 'מאי', 'יונ'
 
 export function Summary({ month, setMonth }: { month: string; setMonth: (m: string) => void }) {
   const first = shiftMonth(month, -5);
-  const txs = useLiveQuery(() => db.transactions.where('date').between(`${first}-01`, endOfMonth(month), true, true).toArray(), [month]) ?? [];
+  const txs = useLiveQuery(() => db.transactions.where('date').between(`${shiftMonth(month, -6)}-01`, endOfMonth(month), true, true).toArray(), [month]) ?? [];
   const categories = useLiveQuery(() => db.categories.toArray(), []) ?? [];
   const groups = useLiveQuery(() => db.groups.toArray(), []) ?? [];
   const [view, setView] = useState<'macro' | 'micro'>('macro');
@@ -22,18 +23,24 @@ export function Summary({ month, setMonth }: { month: string; setMonth: (m: stri
       else next.add(key);
       return next;
     });
-  const catById = new Map(categories.map((c) => [c.id, c]));
+  const debtAsExpense = useDebtAsExpense();
+  // Debt payments show as their own row when they count as expenses.
+  const allCats = [...categories, { id: DEBT_CATEGORY_ID, name: 'תשלומי חובות', icon: '💳', kind: 'expense' as const, order: 9999 }];
+  const catById = new Map(allCats.map((c) => [c.id, c]));
 
   const months = Array.from({ length: 6 }, (_, i) => shiftMonth(first, i));
-  const byMonth = new Map<string, MonthSummary>(months.map((m) => [m, summarizeMonth(txs.filter((t) => t.date.startsWith(m)))]));
+  const byMonth = new Map<string, MonthSummary>(months.map((m) => [m, summarizeMonth(txs.filter((t) => t.date.startsWith(m)), { debtAsExpense })]));
   const cur = byMonth.get(month)!;
   const prev = byMonth.get(shiftMonth(month, -1))!;
   const prevByCat = new Map(prev.byCategory.map((c) => [c.categoryId, c.total]));
   const maxCat = Math.max(1, ...cur.byCategory.map((c) => c.total));
-  const macro = totalsByGroup(cur.byCategory, categories, groups);
+  const macro = totalsByGroup(cur.byCategory, allCats, groups);
   const maxMacro = Math.max(1, ...macro.map((g) => g.total));
   const maxCol = Math.max(1, ...months.map((m) => Math.max(byMonth.get(m)!.income, byMonth.get(m)!.expenses)));
   const hasAny = cur.income || cur.expenses || cur.saved || cur.debtPaid;
+  const avg = averageOfActiveMonths(
+    Array.from({ length: 6 }, (_, i) => summarizeMonth(txs.filter((t) => t.date.startsWith(shiftMonth(month, -6 + i))), { debtAsExpense })),
+  );
 
   return (
     <>
@@ -56,7 +63,7 @@ export function Summary({ month, setMonth }: { month: string; setMonth: (m: stri
           <b>{formatMoney(cur.saved)}</b>
         </div>
         <div className="kv">
-          <span>📉 תשלומי חובות</span>
+          <span>📉 תשלומי חובות{debtAsExpense && cur.debtPaid ? <span className="small muted"> (כלול בהוצאות)</span> : null}</span>
           <b>{formatMoney(cur.debtPaid)}</b>
         </div>
         <div className="kv" style={{ fontSize: 17 }}>
@@ -73,6 +80,8 @@ export function Summary({ month, setMonth }: { month: string; setMonth: (m: stri
           </p>
         )}
       </div>
+
+      {hasAny ? <Compare month={month} cur={cur} prev={prev} avg={avg} /> : null}
 
       <div className="card">
         <h2>לאן הלך הכסף</h2>
@@ -231,5 +240,103 @@ function CategoryBar({
     <button type="button" onClick={onClick} style={{ all: 'unset', display: 'block', width: '100%', cursor: 'pointer' }}>
       {body}
     </button>
+  );
+}
+
+const pct = (v: number) => `${Math.round(v)}%`;
+const shekelsOnly = (agorot: number) => formatMoney(Math.round(agorot / 100) * 100);
+
+/** This month against last month and the average of the 6 months before it, plus daily spend and savings rate. */
+function Compare({
+  month,
+  cur,
+  prev,
+  avg,
+}: {
+  month: string;
+  cur: MonthSummary;
+  prev: MonthSummary;
+  avg: { expenses: number; rate: number | null; months: number };
+}) {
+  const now = today();
+  const [y, m] = month.split('-').map(Number);
+  const allDays = daysInMonth(y, m);
+  const days = daysCounted(month, now);
+  const prevDays = daysCounted(shiftMonth(month, -1), now);
+  const partial = days > 0 && days < allDays;
+  const perDay = days ? cur.expenses / days : 0;
+  const prevPerDay = prevDays ? prev.expenses / prevDays : 0;
+  const projected = partial ? perDay * allDays : cur.expenses;
+  const rate = savingsRate(cur);
+  const prevName = monthLabel(shiftMonth(month, -1)).split(' ')[0];
+  const avgName = avg.months === 6 ? 'ממוצע חצי השנה הקודמת' : `ממוצע ${avg.months === 1 ? 'החודש' : `${avg.months} החודשים`} הקודמ${avg.months === 1 ? '' : 'ים'}`;
+
+  const rows = [
+    { key: 'cur', name: partial ? `החודש (עד היום, ${days} ימים)` : monthLabel(month).split(' ')[0], value: cur.expenses, ghost: partial ? projected : 0, on: true },
+    { key: 'prev', name: prevName, value: prev.expenses, ghost: 0, on: false },
+    ...(avg.months ? [{ key: 'avg', name: avgName, value: avg.expenses, ghost: 0, on: false }] : []),
+  ];
+  const max = Math.max(1, ...rows.map((r) => Math.max(r.value, r.ghost)));
+  const vsAvg = avg.months && avg.expenses ? ((partial ? projected : cur.expenses) / avg.expenses - 1) * 100 : null;
+
+  return (
+    <div className="card">
+      <h2>השוואת הוצאות</h2>
+      <div role="img" aria-label={rows.map((r) => `${r.name}: ${formatMoney(r.value)}`).join(', ')}>
+        {rows.map((r) => (
+          <div key={r.key} style={{ marginBottom: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 14 }}>
+              <span className={r.on ? '' : 'muted'}>{r.on ? <b>{r.name}</b> : r.name}</span>
+              <b className="ltr">{shekelsOnly(r.value)}</b>
+            </div>
+            <div className="cmp-track">
+              {r.ghost > r.value && <i className="ghost" style={{ width: `${(r.ghost / max) * 100}%` }} />}
+              <i className={r.on ? 'on' : ''} style={{ width: `${(r.value / max) * 100}%` }} />
+            </div>
+          </div>
+        ))}
+      </div>
+      {partial && (
+        <p className="small muted" style={{ marginTop: -4 }}>
+          <span className="cmp-key" /> בקצב הזה: כ-{shekelsOnly(projected)} עד סוף החודש
+        </p>
+      )}
+      {vsAvg !== null && Math.abs(vsAvg) >= 1 && (
+        <p className="small" style={{ marginBottom: 12 }}>
+          {partial ? 'בקצב הנוכחי ' : ''}
+          {vsAvg > 0 ? (
+            <>
+              <b className="neg">{pct(vsAvg)} יותר</b> מהממוצע שלך.
+            </>
+          ) : (
+            <>
+              <b className="pos">{pct(-vsAvg)} פחות</b> מהממוצע שלך. 👏
+            </>
+          )}
+        </p>
+      )}
+
+      <div className="stat-row">
+        <div className="stat">
+          <div className="stat-label">ממוצע הוצאה ליום</div>
+          <div className="stat-value ltr">{days ? shekelsOnly(perDay) : '—'}</div>
+          {prevPerDay > 0 && days > 0 && (
+            <div className="stat-delta">
+              ב{prevName}: {shekelsOnly(prevPerDay)}
+            </div>
+          )}
+        </div>
+        <div className="stat">
+          <div className="stat-label">שיעור חיסכון</div>
+          <div className={`stat-value ltr ${rate !== null && rate < 0 ? 'neg' : ''}`}>{rate === null ? '—' : pct(rate)}</div>
+          <div className="stat-delta">
+            {rate === null ? 'אין הכנסות החודש' : avg.rate !== null ? `ממוצע: ${pct(avg.rate)}` : 'מה שנשאר מההכנסות'}
+          </div>
+        </div>
+      </div>
+      <p className="small muted" style={{ marginBottom: 0 }}>
+        שיעור חיסכון = כמה אחוז מההכנסות לא הלך להוצאות.
+      </p>
+    </div>
   );
 }

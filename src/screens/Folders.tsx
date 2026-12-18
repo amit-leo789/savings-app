@@ -44,21 +44,23 @@ export function Folders() {
       </div>
 
       <div className="card hero">
-        <div className="label">שווי נקי (מה שיש לך פחות מה שאתה חייב)</div>
-        <div className="big ltr" style={{ textAlign: 'right' }}>{formatMoney(nw.total)}</div>
+        <div className="label">החסכונות וההשקעות שלי</div>
+        <div className="big ltr" style={{ textAlign: 'right' }}>{formatMoney(nw.savings)}</div>
         <div className="hero-grid">
           <div>
             <span>עו"ש</span>
             <b className="ltr">{formatMoney(nw.checking)}</b>
           </div>
           <div>
-            <span>חסכונות</span>
-            <b className="ltr">{formatMoney(nw.savings)}</b>
+            <span>חובות שנשארו</span>
+            <b className="ltr">{formatMoney(nw.owe)}</b>
           </div>
-          <div>
-            <span>חובות</span>
-            <b className="ltr">{formatMoney(nw.owe - nw.owed)}</b>
-          </div>
+          {nw.owed > 0 && (
+            <div>
+              <span>חייבים לי</span>
+              <b className="ltr">{formatMoney(nw.owed)}</b>
+            </div>
+          )}
         </div>
       </div>
 
@@ -75,7 +77,7 @@ export function Folders() {
             <b>{formatMoney(checking.amount)}</b>
           </div>
         ) : (
-          <p className="small muted">הכנס את היתרה שלך בבנק (אפשר גם במינוס) כדי שהשווי הנקי יהיה מלא.</p>
+          <p className="small muted">הכנס את היתרה שלך בבנק (אפשר גם במינוס) כדי לראות כאן כמה יש לך בעו"ש.</p>
         )}
       </div>
 

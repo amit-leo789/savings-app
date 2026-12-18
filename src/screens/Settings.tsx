@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, getSetting, newId } from '../lib/db';
+import { db, getSetting, newId, setSetting } from '../lib/db';
 import { longDate } from '../lib/dates';
 import { formatMoney } from '../lib/money';
 import { downloadBackup, exportExcel, restoreBackup } from '../lib/backup';
 import { stopRecurring, updateRecurring } from '../lib/ops';
 import type { Category, CategoryGroup, Recurring } from '../lib/types';
 import { guessIcon } from '../lib/importer';
+import { useDebtAsExpense } from '../lib/useSettings';
 import { ConfirmButton, Field, IconPicker, MoneyInput, Segmented, Sheet } from '../components/ui';
 
 type Panel = 'categories' | 'recurring' | 'rules' | null;
@@ -20,6 +21,7 @@ export function Settings({ onImport }: { onImport: () => void }) {
     rules: await db.rules.count(),
   }), []);
   const importedCount = useLiveQuery(() => db.transactions.filter((t) => t.source === 'import').count(), []) ?? 0;
+  const debtAsExpense = useDebtAsExpense();
   const fileRef = useRef<HTMLInputElement>(null);
   const [msg, setMsg] = useState('');
 
@@ -35,6 +37,24 @@ export function Settings({ onImport }: { onImport: () => void }) {
           <MenuRow icon="🔁" title="הוצאות והכנסות קבועות" sub={`${counts?.recurring ?? 0} פעילות`} onClick={() => setPanel('recurring')} />
           <MenuRow icon="🧠" title="סיווג אוטומטי" sub={`${counts?.rules ?? 0} חוקים שהאפליקציה למדה מהייבוא`} onClick={() => setPanel('rules')} />
         </ul>
+      </div>
+
+      <div className="card">
+        <h2>חישובים</h2>
+        <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+          <input
+            type="checkbox"
+            checked={debtAsExpense}
+            onChange={(e) => setSetting('debtAsExpense', e.target.checked)}
+            style={{ width: 20, height: 20, flexShrink: 0, marginTop: 2 }}
+          />
+          <span>
+            <b>לספור תשלומי חובות כהוצאה</b>
+            <span className="small muted" style={{ display: 'block', marginTop: 2 }}>
+              כשזה מסומן, כל תשלום חוב נכנס לסך ההוצאות בעמוד הראשי ובסיכום, ומופיע ב"לאן הלך הכסף" כ"תשלומי חובות".
+            </span>
+          </span>
+        </label>
       </div>
 
       <div className="card">

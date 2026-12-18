@@ -1,4 +1,5 @@
 import type { Category, CategoryGroup, Debt, DebtPayment, GoalEntry, SavingsItem, SavingsMove, Transaction } from './types';
+import { daysInMonth } from './dates';
 
 export interface MonthSummary {
   income: number;
@@ -10,7 +11,15 @@ export interface MonthSummary {
   byCategory: { categoryId: string | undefined; total: number }[];
 }
 
-export function summarizeMonth(txs: Transaction[]): MonthSummary {
+/** Category key used for debt payments when they are counted as expenses. */
+export const DEBT_CATEGORY_ID = '__debts';
+
+export interface SummaryOptions {
+  /** Count debt payments as expenses (setting "debtAsExpense"). */
+  debtAsExpense?: boolean;
+}
+
+export function summarizeMonth(txs: Transaction[], options: SummaryOptions = {}): MonthSummary {
   let income = 0;
   let expenses = 0;
   let saved = 0;
@@ -30,6 +39,10 @@ export function summarizeMonth(txs: Transaction[]): MonthSummary {
         break;
       case 'debt':
         debtPaid += t.amount;
+        if (options.debtAsExpense) {
+          expenses += t.amount;
+          cats.set(DEBT_CATEGORY_ID, (cats.get(DEBT_CATEGORY_ID) ?? 0) + t.amount);
+        }
         break;
       case 'transfer':
         break;
@@ -38,7 +51,7 @@ export function summarizeMonth(txs: Transaction[]): MonthSummary {
   const byCategory = [...cats.entries()]
     .map(([categoryId, total]) => ({ categoryId, total }))
     .sort((a, b) => b.total - a.total);
-  return { income, expenses, saved, debtPaid, balance: income - expenses - saved - debtPaid, byCategory };
+  return { income, expenses, saved, debtPaid, balance: income - expenses - saved - (options.debtAsExpense ? 0 : debtPaid), byCategory };
 }
 
 export function savingsValue(item: SavingsItem, moves: SavingsMove[]): number {
@@ -124,4 +137,30 @@ export function totalsByGroup(
     out.set(key, entry);
   }
   return [...out.values()].sort((a, b) => b.total - a.total);
+}
+
+/** Days that count for a month's daily average: days so far for the current month, all days for a past one. */
+export function daysCounted(month: string, todayISO: string): number {
+  const [y, m] = month.split('-').map(Number);
+  const all = daysInMonth(y, m);
+  const current = todayISO.slice(0, 7);
+  if (month < current) return all;
+  if (month > current) return 0;
+  return Number(todayISO.slice(8, 10));
+}
+
+/** Share of income that was not spent on expenses, in percent (null without income). */
+export function savingsRate(s: Pick<MonthSummary, 'income' | 'expenses'>): number | null {
+  if (s.income <= 0) return null;
+  return ((s.income - s.expenses) / s.income) * 100;
+}
+
+/** Average over the months that have any data, so months before you started don't pull it down. */
+export function averageOfActiveMonths(summaries: MonthSummary[]): { expenses: number; rate: number | null; months: number } {
+  const active = summaries.filter((s) => s.income || s.expenses || s.saved || s.debtPaid);
+  if (!active.length) return { expenses: 0, rate: null, months: 0 };
+  const expenses = active.reduce((sum, s) => sum + s.expenses, 0) / active.length;
+  const income = active.reduce((sum, s) => sum + s.income, 0);
+  const spent = active.reduce((sum, s) => sum + s.expenses, 0);
+  return { expenses, rate: income > 0 ? ((income - spent) / income) * 100 : null, months: active.length };
 }

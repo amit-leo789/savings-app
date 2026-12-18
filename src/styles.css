@@ -45,7 +45,7 @@ button { cursor: pointer; }
 .hero { background: linear-gradient(135deg, #1f6f5c, #2a8f76); color: #fff; }
 .hero .label { opacity: 0.85; font-size: 13px; }
 .hero .big { font-size: 32px; font-weight: 800; margin: 2px 0 12px; letter-spacing: -0.5px; }
-.hero-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.hero-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); grid-auto-flow: column; gap: 8px; }
 .hero-grid div { background: rgba(255, 255, 255, 0.14); border-radius: 12px; padding: 8px; }
 .hero-grid span { display: block; font-size: 12px; opacity: 0.85; }
 .hero-grid b { font-size: 15px; }
@@ -153,3 +153,15 @@ button { cursor: pointer; }
 .ltr { direction: ltr; unicode-bidi: isolate; }
 .pos { color: var(--income); }
 .neg { color: var(--expense); }
+
+/* Spending comparison */
+.cmp-track { position: relative; height: 12px; margin-top: 6px; }
+.cmp-track > i { position: absolute; inset-inline-start: 0; top: 0; height: 100%; border-radius: 4px; background: #c3c8d3; min-width: 2px; }
+.cmp-track > i.on { background: var(--expense); }
+.cmp-track > i.ghost { background: rgba(200, 66, 59, 0.22); }
+.cmp-key { display: inline-block; width: 14px; height: 8px; border-radius: 3px; background: rgba(200, 66, 59, 0.22); vertical-align: middle; }
+.stat-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 8px; }
+.stat { background: var(--bg); border-radius: 14px; padding: 12px; }
+.stat-label { font-size: 13px; color: var(--muted); font-weight: 600; }
+.stat-value { font-size: 24px; font-weight: 700; margin-top: 2px; text-align: right; }
+.stat-delta { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
