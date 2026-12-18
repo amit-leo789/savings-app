@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, newId } from '../lib/db';
+import { DEFAULT_CATEGORIES } from '../lib/defaults';
 import { longDate } from '../lib/dates';
 import { formatMoney } from '../lib/money';
 import { guessIcon, parseRows, parseTextTable, pickSheet, readSpreadsheet, rulePattern, type ColumnMapping, type FileKind, type ImportRow, type Row, type Sheet as TableSheet } from '../lib/importer';
@@ -21,7 +22,7 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
   const [saved, setSaved] = useState(0);
   /** "kind|name" of the categories that came from the file, when the file has its own categories. */
   const [fileCategories, setFileCategories] = useState<string[]>([]);
-  const [onlyFileCategories, setOnlyFileCategories] = useState(true);
+  const [onlyFileCategories, setOnlyFileCategories] = useState(false);
   const [removedCats, setRemovedCats] = useState(0);
 
   const [pasted, setPasted] = useState('');
@@ -87,7 +88,8 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
   /** Uses the file's own categories: matches them by name and creates the ones that are missing. */
   async function applyFileCategories(rows: ImportRow[]) {
     const existing = await db.categories.toArray();
-    const key = (name: string, k: string) => `${k}|${name.trim()}`;
+    // Names match even when spaces, quotes or dashes differ ("הוצאות אופניים" = "הוצאות-אופניים").
+    const key = (name: string, k: string) => `${k}|${name.replace(/[\s"'׳״\-–]/g, '')}`;
     const byKey = new Map(existing.map((c) => [key(c.name, c.kind), c.id]));
     let order = Math.max(0, ...existing.map((c) => c.order)) + 1;
     for (const row of rows) {
@@ -154,12 +156,14 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
       }
     });
     if (fileCategories.length && onlyFileCategories) {
-      // Keep only the user's own categories: remove the starter ones that are empty and not in the file.
+      // Remove only the app's starter categories that nobody uses. Categories the user made are never touched.
       const keep = new Set(fileCategories);
+      const starter = new Set(DEFAULT_CATEGORIES.map((c) => `${c.kind}|${c.name}`));
       const all = await db.categories.toArray();
       let removed = 0;
       for (const c of all) {
-        if (keep.has(`${c.kind}|${c.name}`)) continue;
+        const k = `${c.kind}|${c.name}`;
+        if (keep.has(k) || !starter.has(k)) continue;
         const used = (await db.transactions.where('categoryId').equals(c.id).count()) + (await db.recurring.filter((r) => r.categoryId === c.id).count());
         if (used === 0) {
           await db.categories.delete(c.id);
@@ -292,7 +296,7 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
             <label className="small" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginBottom: 8 }}>
               <input type="checkbox" checked={onlyFileCategories} onChange={(e) => setOnlyFileCategories(e.target.checked)} style={{ width: 18, height: 18 }} />
               <span>
-                להשאיר רק את הקטגוריות שלך מהקובץ ({fileCategories.length}). קטגוריות ההתחלה הריקות יימחקו.
+                למחוק את קטגוריות ההתחלה של האפליקציה שלא בשימוש (כמו "סופר", "דיור"). קטגוריות שיצרת בעצמך לא יימחקו.
               </span>
             </label>
           )}
