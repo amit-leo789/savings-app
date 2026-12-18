@@ -88,7 +88,7 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
   /** Uses the file's own categories: matches them by name and creates the ones that are missing. */
   async function applyFileCategories(rows: ImportRow[]) {
     const existing = await db.categories.toArray();
-    // Names match even when spaces, quotes or dashes differ ("הוצאות אופניים" = "הוצאות-אופניים").
+    // Names match even when spaces, quotes or dashes differ ("חשבון חשמל" = "חשבון-חשמל").
     const key = (name: string, k: string) => `${k}|${name.replace(/[\s"'׳״\-–]/g, '')}`;
     const byKey = new Map(existing.map((c) => [key(c.name, c.kind), c.id]));
     let order = Math.max(0, ...existing.map((c) => c.order)) + 1;
@@ -202,15 +202,15 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
               value={kind}
               onChange={setKind}
               options={[
-                { value: 'card', label: 'פירוט אשראי (ישראכרט)' },
-                { value: 'bank', label: 'עו"ש (פועלים)' },
+                { value: 'card', label: 'פירוט כרטיס אשראי' },
+                { value: 'bank', label: 'עו"ש בבנק' },
               ]}
             />
           </Field>
           <p className="small muted">
             {kind === 'card'
-              ? 'באתר או באפליקציה של ישראכרט: פירוט עסקאות, בחר חודש, ואז ייצוא לאקסל. שמור את הקובץ ב"קבצים" ובחר אותו כאן.'
-              : 'באתר של בנק הפועלים: עובר ושב, בחר תקופה, ואז ייצוא לאקסל. החיוב החודשי של ישראכרט יסומן לבד כהעברה, כדי שההוצאות לא ייספרו פעמיים.'}
+              ? 'באתר או באפליקציה של חברת האשראי: פירוט עסקאות, בחר חודש, ואז ייצוא לאקסל. שמור את הקובץ ב"קבצים" ובחר אותו כאן.'
+              : 'באתר של הבנק: עובר ושב, בחר תקופה, ואז ייצוא לאקסל. החיוב החודשי של כרטיס האשראי יסומן לבד כהעברה, כדי שההוצאות לא ייספרו פעמיים.'}
           </p>
           <label className="btn" style={{ display: 'block', textAlign: 'center' }}>
             {busy ? 'קורא...' : 'בחר קובץ'}

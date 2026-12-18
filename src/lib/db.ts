@@ -1,6 +1,7 @@
 import Dexie, { type EntityTable } from 'dexie';
 import type {
   Category,
+  CategoryGroup,
   CategoryRule,
   Debt,
   DebtPayment,
@@ -15,6 +16,7 @@ import type {
 
 export class MoneyDB extends Dexie {
   categories!: EntityTable<Category, 'id'>;
+  groups!: EntityTable<CategoryGroup, 'id'>;
   transactions!: EntityTable<Transaction, 'id'>;
   recurring!: EntityTable<Recurring, 'id'>;
   savings!: EntityTable<SavingsItem, 'id'>;
@@ -41,6 +43,10 @@ export class MoneyDB extends Dexie {
       rules: 'id, pattern',
       settings: 'key',
     });
+    this.version(2).stores({
+      categories: 'id, kind, order, groupId',
+      groups: 'id, kind, order',
+    });
   }
 }
 
@@ -52,6 +58,7 @@ export function newId(): string {
 
 export const TABLE_NAMES = [
   'categories',
+  'groups',
   'transactions',
   'recurring',
   'savings',

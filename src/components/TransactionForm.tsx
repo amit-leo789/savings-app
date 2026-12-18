@@ -4,7 +4,7 @@ import { db, newId } from '../lib/db';
 import { today } from '../lib/dates';
 import { formatMoney } from '../lib/money';
 import { addInstallments, addTransaction, deleteGroup, deleteTransaction, generateRecurring, updateTransaction } from '../lib/ops';
-import type { Transaction, TxType } from '../lib/types';
+import type { Category, CategoryGroup, Transaction, TxType } from '../lib/types';
 import { ConfirmButton, Field, MoneyInput, Segmented, Sheet } from './ui';
 
 type Repeat = 'once' | 'installments' | 'monthly' | 'yearly';
@@ -36,6 +36,13 @@ export function TransactionForm({ existing, onClose }: { existing?: Transaction;
 
   const kind = type === 'income' ? 'income' : 'expense';
   const visibleCats = categories.filter((c) => c.kind === kind);
+  const groups = useLiveQuery(() => db.groups.orderBy('order').toArray(), []) ?? [];
+  const kindGroups = groups.filter((g) => g.kind === kind);
+  const groupIds = new Set(kindGroups.map((g) => g.id));
+  const catSections: { key: string; group?: CategoryGroup; cats: Category[] }[] = [
+    { key: 'ungrouped', cats: visibleCats.filter((c) => !c.groupId || !groupIds.has(c.groupId)) },
+    ...kindGroups.map((g) => ({ key: g.id, group: g, cats: visibleCats.filter((c) => c.groupId === g.id) })),
+  ].filter((section) => section.cats.length > 0);
   const needsCategory = type === 'expense' || type === 'income';
 
   async function save() {
@@ -104,14 +111,23 @@ export function TransactionForm({ existing, onClose }: { existing?: Transaction;
 
       {needsCategory && (
         <Field label="קטגוריה">
-          <div className="chips">
-            {visibleCats.map((c) => (
-              <button key={c.id} type="button" className={`chip ${c.id === categoryId ? 'on' : ''}`} onClick={() => setCategoryId(c.id)}>
-                <span className="ci">{c.icon}</span>
-                {c.name}
-              </button>
-            ))}
-          </div>
+          {catSections.map((section) => (
+            <div key={section.key} style={{ marginBottom: section.group ? 10 : 6 }}>
+              {section.group && (
+                <div className="small muted" style={{ margin: '4px 2px' }}>
+                  {section.group.icon} {section.group.name}
+                </div>
+              )}
+              <div className="chips">
+                {section.cats.map((c) => (
+                  <button key={c.id} type="button" className={`chip ${c.id === categoryId ? 'on' : ''}`} onClick={() => setCategoryId(c.id)}>
+                    <span className="ci">{c.icon}</span>
+                    {c.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
         </Field>
       )}
 

@@ -6,6 +6,17 @@ export interface Category {
   icon: string;
   kind: 'expense' | 'income';
   order: number;
+  /** The summary category ("קטגוריה מסכמת") this category belongs to, if any. */
+  groupId?: string;
+}
+
+/** A summary category that holds several categories, e.g. "חשבונות" = חשמל + מים + ארנונה. */
+export interface CategoryGroup {
+  id: string;
+  name: string;
+  icon: string;
+  kind: 'expense' | 'income';
+  order: number;
 }
 
 export interface Transaction {
@@ -51,7 +62,7 @@ export interface Recurring {
 export interface SavingsItem {
   id: string;
   type: string; // קרן השתלמות, פנסיה...
-  provider: string; // מגדל, מור...
+  provider: string; // investment house name
   name?: string;
   /** Optional value the user typed in by hand, with the date it was true. */
   manualValue?: number;

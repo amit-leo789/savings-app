@@ -71,7 +71,8 @@ const shekels = (agorot: number) => Math.round(agorot) / 100;
 
 export async function exportExcel(): Promise<void> {
   const XLSX = await import('xlsx');
-  const [categories, txs, savings, moves, debts, payments, goals, entries] = await Promise.all([
+  const [groups, categories, txs, savings, moves, debts, payments, goals, entries] = await Promise.all([
+    db.groups.toArray(),
     db.categories.toArray(),
     db.transactions.orderBy('date').toArray(),
     db.savings.toArray(),
@@ -82,6 +83,8 @@ export async function exportExcel(): Promise<void> {
     db.goalEntries.toArray(),
   ]);
   const cat = new Map(categories.map((c) => [c.id, c.name]));
+  const groupName = new Map(groups.map((g) => [g.id, g.name]));
+  const catGroup = new Map(categories.map((c) => [c.id, c.groupId ? groupName.get(c.groupId) ?? '' : '']));
   const sav = new Map(savings.map((s) => [s.id, `${s.type} - ${s.provider}${s.name ? ` (${s.name})` : ''}`]));
   const debtName = new Map(debts.map((d) => [d.id, d.name]));
 
@@ -99,6 +102,7 @@ export async function exportExcel(): Promise<void> {
       תיאור: t.description,
       סוג: TYPE_LABELS[t.type],
       קטגוריה: t.categoryId ? cat.get(t.categoryId) ?? '' : '',
+      'קטגוריה מסכמת': t.categoryId ? catGroup.get(t.categoryId) ?? '' : '',
       'חיסכון / חוב': t.savingsId ? sav.get(t.savingsId) ?? '' : t.debtId ? debtName.get(t.debtId) ?? '' : '',
       'סכום (₪)': shekels(t.amount),
       תשלום: t.installment ? `${t.installment.index}/${t.installment.total}` : '',

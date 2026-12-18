@@ -2,10 +2,10 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MoneyDB } from '../src/lib/db';
 import { addInstallments, addTransaction, deleteTransaction, generateRecurring, stopRecurring } from '../src/lib/ops';
-import { debtRemaining, netWorth, summarizeMonth } from '../src/lib/calc';
+import { debtRemaining, netWorth, summarizeMonth, totalsByGroup } from '../src/lib/calc';
 import { parseMoney, splitInstallments } from '../src/lib/money';
 import { addMonths, parseDateCell } from '../src/lib/dates';
-import { detectColumns, parseRows, rulePattern } from '../src/lib/importer';
+import { detectColumns, guessIcon, parseRows, rulePattern } from '../src/lib/importer';
 
 let database: MoneyDB;
 beforeEach(async () => {
@@ -83,7 +83,7 @@ describe('recurring and installments', () => {
 
 describe('savings, debts and summary', () => {
   it('saving transactions feed the savings item and are not expenses', async () => {
-    await database.savings.add({ id: 's1', type: 'קרן השתלמות', provider: 'מור', createdAt: 0 });
+    await database.savings.add({ id: 's1', type: 'קרן השתלמות', provider: 'בית השקעות א', createdAt: 0 });
     const id = await addTransaction({ date: '2026-12-01', amount: 100000, type: 'saving', savingsId: 's1', description: 'הפקדה', source: 'manual' }, database);
     await addTransaction({ date: '2026-12-02', amount: 50000, type: 'expense', description: 'סופר', source: 'manual' }, database);
     await addTransaction({ date: '2026-12-03', amount: 1000000, type: 'income', description: 'משכורת', source: 'manual' }, database);
@@ -100,7 +100,7 @@ describe('savings, debts and summary', () => {
     expect(debtRemaining(debt, payments)).toBe(400000);
     const nw = netWorth(
       200000,
-      [{ id: 's', type: 'פנסיה', provider: 'מגדל', manualValue: 900000, manualValueDate: '2026-06-01', createdAt: 0 }],
+      [{ id: 's', type: 'פנסיה', provider: 'בית השקעות ב', manualValue: 900000, manualValueDate: '2026-06-01', createdAt: 0 }],
       [{ id: 'm1', savingsId: 's', date: '2026-05-01', amount: 50000 }, { id: 'm2', savingsId: 's', date: '2026-07-01', amount: 10000 }],
       [debt, { ...debt, id: 'd2', direction: 'owed', originalAmount: 30000 }],
       payments,
@@ -109,14 +109,48 @@ describe('savings, debts and summary', () => {
   });
 });
 
+describe('summary categories', () => {
+  it('rolls categories into their summary category and keeps the rest on their own', () => {
+    const categories = [
+      { id: 'elec', name: 'חשמל', icon: '💡', kind: 'expense' as const, order: 0, groupId: 'bills' },
+      { id: 'water', name: 'מים', icon: '🚰', kind: 'expense' as const, order: 1, groupId: 'bills' },
+      { id: 'food', name: 'אוכל', icon: '🍔', kind: 'expense' as const, order: 2 },
+    ];
+    const groups = [{ id: 'bills', name: 'חשבונות בכללי', icon: '🧾', kind: 'expense' as const, order: 0 }];
+    const rows = totalsByGroup(
+      [
+        { categoryId: 'food', total: 30000 },
+        { categoryId: 'elec', total: 25000 },
+        { categoryId: 'water', total: 10000 },
+        { categoryId: undefined, total: 500 },
+      ],
+      categories,
+      groups,
+    );
+    expect(rows.map((r) => [r.group?.name ?? r.category?.name ?? 'none', r.total])).toEqual([
+      ['חשבונות בכללי', 35000],
+      ['אוכל', 30000],
+      ['none', 500],
+    ]);
+    expect(rows[0].children.map((c) => c.categoryId)).toEqual(['elec', 'water']);
+  });
+
+  it('upgrading the database keeps categories and adds the groups table', async () => {
+    await database.categories.add({ id: 'c', name: 'ספרים', icon: '📚', kind: 'expense', order: 0 });
+    await database.groups.add({ id: 'g', name: 'בית', icon: '🏠', kind: 'expense', order: 0 });
+    await database.categories.update('c', { groupId: 'g' });
+    expect(await database.categories.where('groupId').equals('g').count()).toBe(1);
+  });
+});
+
 describe('importer', () => {
   it('reads a bank statement with debit/credit columns and flags the card charge', () => {
     const rows = [
-      ['בנק הפועלים'],
+      ['דף חשבון'],
       [],
       ['תאריך', 'תיאור הפעולה', 'אסמכתא', 'בחובה', 'בזכות', 'יתרה בש"ח'],
       ['01/12/2026', 'משכורת', '1', null, '12,000.00', '15000'],
-      ['02/12/2026', 'ישראכרט', '2', '4,321.10', null, '10678.9'],
+      ['02/12/2026', 'כאל', '2', '4,321.10', null, '10678.9'],
       ['03/12/2026', 'העברה לבעל הבית', '3', '4000', null, '6678.9'],
     ];
     const m = detectColumns(rows)!;
@@ -160,25 +194,35 @@ describe('importer: files from other money apps', () => {
   it('keeps the type and category written in the file', () => {
     const rows = [
       ['תאריך', 'סוג', 'קטגוריה', 'אמצעי תשלום', 'בית עסק / מקור', 'הערה', 'סכום חודשי', 'מטבע', 'תשלום', 'סכום מקורי'],
-      ['2026-01-05', 'הוצאה', 'בילויים', 'כרטיס אשראי', 'קולנוע', '', '-45', '₪', '', '45'],
-      ['2026-01-06', 'הכנסה', "צ'קים מאירוע", 'העברה לבנק', '', '', '5000', '₪', '', '5000'],
-      ['2026-01-07', 'הוצאה', 'גאדג׳טים', 'כרטיס אשראי', '', 'אוזניות', '-300', '₪', '', '300'],
-      ['2026-01-07', 'הוצאה', 'קפה', 'כרטיס אשראי', '', '', '-12', '₪', '', '12'],
-      ['2026-01-07', 'הוצאה', 'קפה', 'כרטיס אשראי', '', '', '-12', '₪', '', '12'],
+      ['2026-01-05', 'הוצאה', 'ספרים', 'כרטיס אשראי', 'חנות ספרים', '', '-45', '₪', '', '45'],
+      ['2026-01-06', 'הכנסה', 'החזרים', 'העברה לבנק', '', '', '5000', '₪', '', '5000'],
+      ['2026-01-07', 'הוצאה', "ג'ים", 'כרטיס אשראי', '', "מנוי ג'ים", '-300', '₪', '', '300'],
+      ['2026-01-07', 'הוצאה', 'עיתונים', 'כרטיס אשראי', '', '', '-12', '₪', '', '12'],
+      ['2026-01-07', 'הוצאה', 'עיתונים', 'כרטיס אשראי', '', '', '-12', '₪', '', '12'],
     ];
     const m = detectColumns(rows)!;
     expect(m).toMatchObject({ date: 0, type: 1, category: 2, description: 4, amount: 6, note: 5 });
     const parsed = parseRows(rows, m, 'card', [], new Set());
     expect(parsed.map((r) => [r.type, r.categoryName, r.description, r.amount])).toEqual([
-      ['expense', 'בילויים', 'קולנוע', 4500],
-      ['income', "צ'קים מאירוע", "צ'קים מאירוע", 500000],
-      ['expense', 'גאדג׳טים', 'אוזניות', 30000],
-      ['expense', 'קפה', 'קפה', 1200],
-      ['expense', 'קפה', 'קפה', 1200],
+      ['expense', 'ספרים', 'חנות ספרים', 4500],
+      ['income', 'החזרים', 'החזרים', 500000],
+      ['expense', "ג'ים", "מנוי ג'ים", 30000],
+      ['expense', 'עיתונים', 'עיתונים', 1200],
+      ['expense', 'עיתונים', 'עיתונים', 1200],
     ]);
-    // Two identical coffees on the same day are both kept, and a second import finds both as duplicates.
+    // Two identical purchases on the same day are both kept, and a second import finds both as duplicates.
     expect(new Set(parsed.map((r) => r.importKey)).size).toBe(5);
     const again = parseRows(rows, m, 'card', [], new Set(parsed.map((r) => r.importKey)));
     expect(again.every((r) => r.duplicate)).toBe(true);
+  });
+});
+
+describe('icons for new categories', () => {
+  it('matches whole short words only', () => {
+    expect(guessIcon('חשבון מים')).toBe('🚰');
+    expect(guessIcon('תשלומים')).toBe('📦');
+    expect(guessIcon('מגזין')).toBe('📦');
+    expect(guessIcon('גן ילדים')).toBe('🧸');
+    expect(guessIcon('משכורת')).toBe('💼');
   });
 });

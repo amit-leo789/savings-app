@@ -1,4 +1,4 @@
-import type { Category, Debt, DebtPayment, GoalEntry, SavingsItem, SavingsMove, Transaction } from './types';
+import type { Category, CategoryGroup, Debt, DebtPayment, GoalEntry, SavingsItem, SavingsMove, Transaction } from './types';
 
 export interface MonthSummary {
   income: number;
@@ -94,4 +94,34 @@ export function goalTotal(goalId: string, entries: GoalEntry[]): number {
 
 export function categoryMap(categories: Category[]): Map<string, Category> {
   return new Map(categories.map((c) => [c.id, c]));
+}
+
+export interface GroupTotal {
+  /** Group id, or the category id for a category that is not in any group. */
+  key: string;
+  group?: CategoryGroup;
+  category?: Category;
+  total: number;
+  children: { categoryId: string | undefined; total: number }[];
+}
+
+/** Rolls category totals up into their summary categories (macro view). */
+export function totalsByGroup(
+  byCategory: { categoryId: string | undefined; total: number }[],
+  categories: Category[],
+  groups: CategoryGroup[],
+): GroupTotal[] {
+  const catById = new Map(categories.map((c) => [c.id, c]));
+  const groupById = new Map(groups.map((g) => [g.id, g]));
+  const out = new Map<string, GroupTotal>();
+  for (const item of byCategory) {
+    const cat = item.categoryId ? catById.get(item.categoryId) : undefined;
+    const group = cat?.groupId ? groupById.get(cat.groupId) : undefined;
+    const key = group ? `g:${group.id}` : `c:${item.categoryId ?? 'none'}`;
+    const entry = out.get(key) ?? { key, group, category: group ? undefined : cat, total: 0, children: [] };
+    entry.total += item.total;
+    entry.children.push(item);
+    out.set(key, entry);
+  }
+  return [...out.values()].sort((a, b) => b.total - a.total);
 }

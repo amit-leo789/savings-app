@@ -247,7 +247,7 @@ function SavingsSheet({ item, onClose }: { item?: SavingsItem; onClose: () => vo
           <input className="input" list="sav-types" value={type} placeholder="קרן השתלמות" onChange={(e) => setType(e.target.value)} />
         </Field>
         <Field label="בית השקעות / חברה">
-          <input className="input" list="providers" value={provider} placeholder="מור" onChange={(e) => setProvider(e.target.value)} />
+          <input className="input" list="providers" value={provider} placeholder="שם החברה" onChange={(e) => setProvider(e.target.value)} />
         </Field>
       </div>
       <Field label="שם או מסלול (לא חובה)">
@@ -405,7 +405,7 @@ function DebtSheet({ debt, onClose }: { debt?: Debt; onClose: () => void }) {
           <input className="input" value={name} placeholder="הלוואה לרכב" onChange={(e) => setName(e.target.value)} />
         </Field>
         <Field label={direction === 'owe' ? 'למי' : 'מי'}>
-          <input className="input" value={counterparty} placeholder="בנק הפועלים" onChange={(e) => setCounterparty(e.target.value)} />
+          <input className="input" value={counterparty} placeholder="בנק / אדם" onChange={(e) => setCounterparty(e.target.value)} />
         </Field>
       </div>
       <div className="row2">

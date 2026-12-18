@@ -5,7 +5,8 @@ import { longDate } from '../lib/dates';
 import { formatMoney } from '../lib/money';
 import { downloadBackup, exportExcel, restoreBackup } from '../lib/backup';
 import { stopRecurring, updateRecurring } from '../lib/ops';
-import type { Category, Recurring } from '../lib/types';
+import type { Category, CategoryGroup, Recurring } from '../lib/types';
+import { guessIcon } from '../lib/importer';
 import { ConfirmButton, Field, IconPicker, MoneyInput, Segmented, Sheet } from '../components/ui';
 
 type Panel = 'categories' | 'recurring' | 'rules' | null;
@@ -18,6 +19,7 @@ export function Settings({ onImport }: { onImport: () => void }) {
     recurring: await db.recurring.filter((r) => r.active).count(),
     rules: await db.rules.count(),
   }), []);
+  const importedCount = useLiveQuery(() => db.transactions.filter((t) => t.source === 'import').count(), []) ?? 0;
   const fileRef = useRef<HTMLInputElement>(null);
   const [msg, setMsg] = useState('');
 
@@ -41,6 +43,19 @@ export function Settings({ onImport }: { onImport: () => void }) {
           <button className="btn secondary" onClick={onImport}>📥 ייבוא אקסל מהבנק / מהאשראי</button>
           <button className="btn secondary" onClick={() => exportExcel()}>📤 ייצוא הכל לאקסל</button>
         </div>
+        {importedCount > 0 && (
+          <div className="mt">
+            <ConfirmButton
+              label={`🗑 מחיקת כל ${importedCount} התנועות שיובאו מקובץ`}
+              confirmLabel="בטוח? רק תנועות שיובאו יימחקו, מה שהכנסת ידנית נשאר"
+              onConfirm={async () => {
+                const ids = await db.transactions.filter((t) => t.source === 'import').primaryKeys();
+                await db.transactions.bulkDelete(ids);
+                setMsg(`נמחקו ${ids.length} תנועות שיובאו. אפשר לייבא מחדש.`);
+              }}
+            />
+          </div>
+        )}
       </div>
 
       <div className="card">
@@ -49,7 +64,7 @@ export function Settings({ onImport }: { onImport: () => void }) {
           <small>{lastBackup ? `אחרון: ${longDate(lastBackup)}` : 'עוד לא גיבית'}</small>
         </h2>
         <p className="small muted">
-          הנתונים שמורים רק באייפון שלך. כדאי לגבות פעם בשבוע לקובץ (למשל ל-iCloud Drive), ואם תחליף טלפון פשוט תשחזר ממנו.
+          הנתונים שמורים רק בטלפון שלך. כדאי לגבות פעם בשבוע לקובץ (למשל ל-iCloud Drive), ואם תחליף טלפון פשוט תשחזר ממנו.
         </p>
         <div className="btn-row">
           <button className="btn" onClick={() => downloadBackup()}>💾 גבה עכשיו</button>
@@ -99,9 +114,14 @@ function MenuRow({ icon, title, sub, onClick }: { icon: string; title: string; s
 
 function CategoriesSheet({ onClose }: { onClose: () => void }) {
   const categories = useLiveQuery(() => db.categories.orderBy('order').toArray(), []) ?? [];
+  const groups = useLiveQuery(() => db.groups.orderBy('order').toArray(), []) ?? [];
   const [kind, setKind] = useState<Category['kind']>('expense');
   const [editing, setEditing] = useState<Category | 'new' | null>(null);
+  const [editingGroup, setEditingGroup] = useState<CategoryGroup | 'new' | null>(null);
+  const [bulk, setBulk] = useState(false);
   const list = categories.filter((c) => c.kind === kind);
+  const kindGroups = groups.filter((g) => g.kind === kind);
+  const groupById = new Map(groups.map((g) => [g.id, g]));
 
   async function move(c: Category, delta: number) {
     const idx = list.findIndex((x) => x.id === c.id);
@@ -116,6 +136,10 @@ function CategoriesSheet({ onClose }: { onClose: () => void }) {
   if (editing) {
     return <CategoryEditor category={editing === 'new' ? undefined : editing} kind={kind} onClose={() => setEditing(null)} />;
   }
+  if (editingGroup) {
+    return <GroupEditor group={editingGroup === 'new' ? undefined : editingGroup} kind={kind} onClose={() => setEditingGroup(null)} />;
+  }
+  if (bulk) return <BulkCategories kind={kind} onClose={() => setBulk(false)} />;
 
   return (
     <Sheet title="הקטגוריות שלי" onClose={onClose}>
@@ -129,6 +153,39 @@ function CategoriesSheet({ onClose }: { onClose: () => void }) {
           ]}
         />
       </div>
+
+      <div className="card" style={{ background: 'var(--bg)', boxShadow: 'none' }}>
+        <h2>
+          קטגוריות מסכמות
+          <button className="link-btn" onClick={() => setEditingGroup('new')}>
+            + חדשה
+          </button>
+        </h2>
+        {kindGroups.length === 0 ? (
+          <p className="small muted" style={{ margin: 0 }}>
+            מאחדות כמה קטגוריות תחת שם אחד. למשל "חשבונות" = חשמל + מים + ארנונה. ככה בסיכום רואים גם את הכללי וגם את הפירוט.
+          </p>
+        ) : (
+          <ul className="list">
+            {kindGroups.map((g) => {
+              const inside = list.filter((c) => c.groupId === g.id);
+              return (
+                <li key={g.id}>
+                  <button className="row" onClick={() => setEditingGroup(g)}>
+                    <span className="ico" style={{ background: '#fff' }}>{g.icon}</span>
+                    <span className="main">
+                      <div className="title">{g.name}</div>
+                      <div className="sub">{inside.length ? inside.map((c) => c.name).join(' · ') : 'ריקה, לחץ כדי לבחור קטגוריות'}</div>
+                    </span>
+                    <span className="muted">‹</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
       <ul className="list">
         {list.map((c, i) => (
           <li key={c.id} style={{ display: 'flex', alignItems: 'center' }}>
@@ -136,6 +193,11 @@ function CategoriesSheet({ onClose }: { onClose: () => void }) {
               <span className="ico">{c.icon}</span>
               <span className="main">
                 <div className="title">{c.name}</div>
+                {c.groupId && groupById.get(c.groupId) && (
+                  <div className="sub">
+                    <span className="tag">{groupById.get(c.groupId)!.icon} {groupById.get(c.groupId)!.name}</span>
+                  </div>
+                )}
               </span>
             </button>
             <button className="link-btn" aria-label="למעלה" disabled={i === 0} onClick={() => move(c, -1)}>▲</button>
@@ -143,9 +205,148 @@ function CategoriesSheet({ onClose }: { onClose: () => void }) {
           </li>
         ))}
       </ul>
-      <button className="btn mt" onClick={() => setEditing('new')}>
-        + קטגוריה חדשה
+      <div className="btn-row mt">
+        <button className="btn" onClick={() => setEditing('new')}>
+          + קטגוריה חדשה
+        </button>
+        <button className="btn secondary" onClick={() => setBulk(true)}>
+          + כמה בבת אחת
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
+function GroupEditor({ group, kind, onClose }: { group?: CategoryGroup; kind: Category['kind']; onClose: () => void }) {
+  const categories = useLiveQuery(() => db.categories.where('kind').equals(kind).sortBy('order'), [kind]) ?? [];
+  const groups = useLiveQuery(() => db.groups.toArray(), []) ?? [];
+  const [name, setName] = useState(group?.name ?? '');
+  const [icon, setIcon] = useState(group?.icon ?? '🗂️');
+  const [picked, setPicked] = useState<Set<string> | null>(null);
+  const groupById = new Map(groups.map((g) => [g.id, g]));
+  // Until the user touches a checkbox, the selection is whatever is in the group now.
+  const selected = picked ?? new Set(categories.filter((c) => group && c.groupId === group.id).map((c) => c.id));
+
+  function toggle(id: string) {
+    const next = new Set(selected);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setPicked(next);
+  }
+
+  async function save() {
+    if (!name.trim()) return;
+    const id = group?.id ?? newId();
+    await db.transaction('rw', db.groups, db.categories, async () => {
+      if (group) await db.groups.update(id, { name: name.trim(), icon });
+      else {
+        const last = await db.groups.orderBy('order').last();
+        await db.groups.add({ id, name: name.trim(), icon, kind, order: (last?.order ?? 0) + 1 });
+      }
+      for (const c of categories) {
+        if (selected.has(c.id) && c.groupId !== id) await db.categories.update(c.id, { groupId: id });
+        if (!selected.has(c.id) && c.groupId === id) await db.categories.update(c.id, { groupId: undefined });
+      }
+    });
+    onClose();
+  }
+
+  return (
+    <Sheet title={group ? 'עריכת קטגוריה מסכמת' : 'קטגוריה מסכמת חדשה'} onClose={onClose}>
+      <Field label="שם">
+        <input className="input" value={name} placeholder="למשל: חשבונות" autoFocus={!group} onChange={(e) => setName(e.target.value)} />
+      </Field>
+      <Field label="אילו קטגוריות נכנסות לכאן">
+        {categories.length === 0 && <p className="small muted">אין עדיין קטגוריות.</p>}
+        <ul className="list">
+          {categories.map((c) => {
+            const other = c.groupId && c.groupId !== group?.id ? groupById.get(c.groupId) : undefined;
+            return (
+              <li key={c.id}>
+                <label className="row" style={{ cursor: 'pointer' }}>
+                  <input type="checkbox" checked={selected.has(c.id)} onChange={() => toggle(c.id)} style={{ width: 20, height: 20 }} />
+                  <span className="ico">{c.icon}</span>
+                  <span className="main">
+                    <div className="title">{c.name}</div>
+                    {other && <div className="sub">כרגע ב{other.name}, סימון יעביר אותה לכאן</div>}
+                  </span>
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+      </Field>
+      <Field label="אייקון">
+        <IconPicker value={icon} onChange={setIcon} />
+      </Field>
+      <button className="btn" onClick={save} disabled={!name.trim()}>
+        שמור
       </button>
+      {group && (
+        <div className="mt">
+          <ConfirmButton
+            label="מחק את הקטגוריה המסכמת"
+            confirmLabel="בטוח? הקטגוריות שבתוכה יישארו, רק לא מקובצות"
+            onConfirm={async () => {
+              await db.transaction('rw', db.groups, db.categories, async () => {
+                await db.categories.where('groupId').equals(group.id).modify({ groupId: undefined });
+                await db.groups.delete(group.id);
+              });
+              onClose();
+            }}
+          />
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
+/** Adds many categories at once: one per line, an emoji at the start is used as the icon. */
+function BulkCategories({ kind, onClose }: { kind: Category['kind']; onClose: () => void }) {
+  const groups = useLiveQuery(() => db.groups.where('kind').equals(kind).sortBy('order'), [kind]) ?? [];
+  const [text, setText] = useState('');
+  const [groupId, setGroupId] = useState('');
+  const [msg, setMsg] = useState('');
+
+  async function save() {
+    const lines = text.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+    const existing = await db.categories.where('kind').equals(kind).toArray();
+    const names = new Set(existing.map((c) => c.name));
+    let order = Math.max(0, ...existing.map((c) => c.order)) + 1;
+    let added = 0;
+    for (const line of lines) {
+      const m = line.match(/^(\p{Extended_Pictographic}[\uFE0F\u200D\p{Extended_Pictographic}]*)\s*(.+)$/u);
+      const icon = m ? m[1] : guessIcon(line);
+      const name = (m ? m[2] : line).trim();
+      if (!name || names.has(name)) continue;
+      await db.categories.add({ id: newId(), name, icon, kind, order: order++, groupId: groupId || undefined });
+      names.add(name);
+      added++;
+    }
+    setMsg(added ? `נוספו ${added} קטגוריות ✓` : 'לא נוספו קטגוריות (אולי כולן כבר קיימות)');
+    if (added) setText('');
+  }
+
+  return (
+    <Sheet title="כמה קטגוריות בבת אחת" onClose={onClose}>
+      <p className="small muted">שורה לכל קטגוריה. אפשר לשים אימוג׳י בהתחלה, למשל "💡 חשמל".</p>
+      <textarea className="input" rows={8} value={text} placeholder={'💡 חשמל\n💧 מים\n🏛️ ארנונה'} onChange={(e) => setText(e.target.value)} />
+      {groups.length > 0 && (
+        <Field label="להכניס לקטגוריה מסכמת (לא חובה)">
+          <select className="input" value={groupId} onChange={(e) => setGroupId(e.target.value)}>
+            <option value="">בלי</option>
+            {groups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.icon} {g.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      <button className="btn mt" onClick={save} disabled={!text.trim()}>
+        הוסף
+      </button>
+      {msg && <p className="small center">{msg}</p>}
     </Sheet>
   );
 }
@@ -153,14 +354,16 @@ function CategoriesSheet({ onClose }: { onClose: () => void }) {
 function CategoryEditor({ category, kind, onClose }: { category?: Category; kind: Category['kind']; onClose: () => void }) {
   const [name, setName] = useState(category?.name ?? '');
   const [icon, setIcon] = useState(category?.icon ?? '📦');
+  const [groupId, setGroupId] = useState(category?.groupId ?? '');
+  const groups = useLiveQuery(() => db.groups.where('kind').equals(category?.kind ?? kind).sortBy('order'), [kind]) ?? [];
   const used = useLiveQuery(() => (category ? db.transactions.where('categoryId').equals(category.id).count() : 0), [category?.id]) ?? 0;
 
   async function save() {
     if (!name.trim()) return;
-    if (category) await db.categories.update(category.id, { name: name.trim(), icon });
+    if (category) await db.categories.update(category.id, { name: name.trim(), icon, groupId: groupId || undefined });
     else {
       const last = await db.categories.orderBy('order').last();
-      await db.categories.add({ id: newId(), name: name.trim(), icon, kind, order: (last?.order ?? 0) + 1 });
+      await db.categories.add({ id: newId(), name: name.trim(), icon, kind, order: (last?.order ?? 0) + 1, groupId: groupId || undefined });
     }
     onClose();
   }
@@ -170,6 +373,18 @@ function CategoryEditor({ category, kind, onClose }: { category?: Category; kind
       <Field label="שם">
         <input className="input" value={name} autoFocus onChange={(e) => setName(e.target.value)} />
       </Field>
+      {groups.length > 0 && (
+        <Field label="קטגוריה מסכמת">
+          <select className="input" value={groupId} onChange={(e) => setGroupId(e.target.value)}>
+            <option value="">בלי</option>
+            {groups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.icon} {g.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
       <Field label="אייקון">
         <IconPicker value={icon} onChange={setIcon} />
       </Field>
