@@ -73,6 +73,35 @@ export async function deleteTransaction(id: string, database: MoneyDB = db): Pro
   });
 }
 
+/**
+ * Payments on debts I owe that were logged straight in the debt (not from the main screen) get a
+ * matching "debt payment" transaction, so they show in the month's transactions and totals.
+ * Payments on money owed to me stay as they are: they are money coming in, not a payment.
+ */
+export async function linkStandaloneDebtPayments(database: MoneyDB = db): Promise<number> {
+  const owe = new Map((await database.debts.toArray()).filter((d) => d.direction === 'owe').map((d) => [d.id, d]));
+  const loose = (await database.debtPayments.toArray()).filter((p) => !p.transactionId && owe.has(p.debtId));
+  if (!loose.length) return 0;
+  await database.transaction('rw', [database.transactions, database.debtPayments], async () => {
+    for (const p of loose) {
+      const id = newId();
+      await database.transactions.add({
+        id,
+        date: p.date,
+        amount: p.amount,
+        type: 'debt',
+        debtId: p.debtId,
+        description: `תשלום ${owe.get(p.debtId)!.name}`,
+        note: p.note,
+        source: 'manual',
+        createdAt: Date.now(),
+      });
+      await database.debtPayments.update(p.id, { transactionId: id });
+    }
+  });
+  return loose.length;
+}
+
 /** Deletes every payment of an installment purchase. */
 export async function deleteGroup(groupId: string, database: MoneyDB = db): Promise<void> {
   const ids = await database.transactions.where('groupId').equals(groupId).primaryKeys();

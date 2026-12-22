@@ -5,6 +5,7 @@ import { debtRemaining, netWorth, savingsDeposited, savingsValue } from '../lib/
 import { longDate, today } from '../lib/dates';
 import { formatMoney } from '../lib/money';
 import { PROVIDERS, SAVINGS_TYPES } from '../lib/defaults';
+import { addTransaction, deleteTransaction } from '../lib/ops';
 import type { Debt, SavingsItem } from '../lib/types';
 import { ConfirmButton, Empty, Field, Money, MoneyInput, Segmented, Sheet } from '../components/ui';
 
@@ -442,13 +443,21 @@ function DebtSheet({ debt, onClose }: { debt?: Debt; onClose: () => void }) {
               <MoneyInput value={payAmount} onChange={setPayAmount} placeholder="סכום" />
               <input className="input" type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} />
             </div>
-            <p className="small muted">תשלום שיורד מהעו"ש? עדיף מהמסך הראשי כ"תשלום חוב" (ואפשר לסמן "כל חודש"), ככה הוא נכנס גם לסיכום החודשי.</p>
+            <p className="small muted">
+              {debt.direction === 'owe'
+                ? 'התשלום נכנס גם לתנועות של החודש ולסיכום. לתשלום קבוע: במסך הראשי ← + ← "תשלום חוב" ← "כל חודש".'
+                : 'כסף שהחזירו לך. הוא מוריד מהחוב אבל לא נספר כהכנסה.'}
+            </p>
             <button
               className="btn secondary"
               disabled={!payAmount}
               onClick={async () => {
                 if (!payAmount) return;
-                await db.debtPayments.add({ id: newId(), debtId: debt.id, date: payDate, amount: payAmount });
+                if (debt.direction === 'owe') {
+                  await addTransaction({ date: payDate, amount: payAmount, type: 'debt', debtId: debt.id, description: `תשלום ${debt.name}`, source: 'manual' });
+                } else {
+                  await db.debtPayments.add({ id: newId(), debtId: debt.id, date: payDate, amount: payAmount });
+                }
                 setPayAmount(null);
               }}
             >
@@ -484,11 +493,13 @@ function DebtSheet({ debt, onClose }: { debt?: Debt; onClose: () => void }) {
                 <span>{longDate(p.date)}</span>
                 <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   <b>{formatMoney(p.amount)}</b>
-                  {!p.transactionId && (
-                    <button className="link-btn" aria-label="מחק" onClick={() => db.debtPayments.delete(p.id)}>
-                      🗑
-                    </button>
-                  )}
+                  <button
+                    className="link-btn"
+                    aria-label="מחק"
+                    onClick={() => (p.transactionId ? deleteTransaction(p.transactionId) : db.debtPayments.delete(p.id))}
+                  >
+                    🗑
+                  </button>
                 </span>
               </div>
             ))

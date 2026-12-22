@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, getSetting } from './lib/db';
-import { ensureSeeded, generateRecurring } from './lib/ops';
+import { ensureSeeded, generateRecurring, linkStandaloneDebtPayments } from './lib/ops';
 import { monthKey, today } from './lib/dates';
 import { downloadBackup } from './lib/backup';
 import { Home } from './screens/Home';
@@ -32,6 +32,7 @@ export default function App() {
   useEffect(() => {
     (async () => {
       await ensureSeeded();
+      await linkStandaloneDebtPayments();
       await generateRecurring();
       if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
       setReady(true);

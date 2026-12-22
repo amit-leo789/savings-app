@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MoneyDB } from '../src/lib/db';
-import { addInstallments, addTransaction, deleteTransaction, generateRecurring, stopRecurring } from '../src/lib/ops';
+import { addInstallments, addTransaction, deleteTransaction, generateRecurring, linkStandaloneDebtPayments, stopRecurring } from '../src/lib/ops';
 import { averageOfActiveMonths, daysCounted, DEBT_CATEGORY_ID, debtRemaining, netWorth, savingsRate, summarizeMonth, totalsByGroup } from '../src/lib/calc';
 import { parseMoney, splitInstallments } from '../src/lib/money';
 import { addMonths, parseDateCell } from '../src/lib/dates';
@@ -268,5 +268,28 @@ describe('debt payments as expenses (setting)', () => {
       { categoryId: DEBT_CATEGORY_ID, total: 200000 },
     ]);
     expect(savingsRate(on)).toBe(50);
+  });
+});
+
+describe('debt payments logged inside the debt', () => {
+  it('get a transaction so the month and the setting see them; money owed to me stays out', async () => {
+    const base = { originalAmount: 1000000, startDate: '2026-01-01', createdAt: 0 };
+    await database.debts.bulkAdd([
+      { ...base, id: 'loan', name: 'הלוואה', direction: 'owe' },
+      { ...base, id: 'friend', name: 'חבר', direction: 'owed' },
+    ]);
+    await database.debtPayments.bulkAdd([
+      { id: 'p1', debtId: 'loan', date: '2026-12-05', amount: 150000 },
+      { id: 'p2', debtId: 'friend', date: '2026-12-06', amount: 50000 },
+    ]);
+    expect(await linkStandaloneDebtPayments(database)).toBe(1);
+    expect(await linkStandaloneDebtPayments(database)).toBe(0);
+    const txs = await database.transactions.toArray();
+    expect(txs).toHaveLength(1);
+    expect(txs[0]).toMatchObject({ type: 'debt', debtId: 'loan', amount: 150000, date: '2026-12-05' });
+    expect((await database.debtPayments.get('p1'))?.transactionId).toBe(txs[0].id);
+    expect(summarizeMonth(txs, { debtAsExpense: true }).expenses).toBe(150000);
+    await deleteTransaction(txs[0].id, database);
+    expect(await database.debtPayments.get('p1')).toBeUndefined();
   });
 });
