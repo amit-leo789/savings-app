@@ -153,3 +153,22 @@ export function MonthNav({ label, onPrev, onNext }: { label: string; onPrev: () 
     </div>
   );
 }
+
+/** Small line under a month's total: what is dated later this month and not counted yet. */
+export function ExpectedLine({ out, in: income }: { out: number; in: number }) {
+  if (!out && !income) return null;
+  return (
+    <div className="expected">
+      {out > 0 && (
+        <span>
+          עוד צפוי לרדת החודש: <b className="ltr">{formatMoney(out)}</b>
+        </span>
+      )}
+      {income > 0 && (
+        <span>
+          עוד צפוי להיכנס: <b className="ltr">{formatMoney(income)}</b>
+        </span>
+      )}
+    </div>
+  );
+}

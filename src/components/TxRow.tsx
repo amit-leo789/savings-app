@@ -1,6 +1,6 @@
 import type { Category, Transaction } from '../lib/types';
 import { Money } from './ui';
-import { today } from '../lib/dates';
+import { useToday } from '../lib/useToday';
 
 const TYPE_ICON: Record<string, string> = { saving: '🏦', debt: '📉', transfer: '🔁' };
 
@@ -17,6 +17,7 @@ export function TxRow({
   debtLabel?: string;
   onClick: () => void;
 }) {
+  const now = useToday();
   const icon = category?.icon ?? TYPE_ICON[tx.type] ?? (tx.type === 'income' ? '💵' : '❔');
   const sign = tx.type === 'income' ? '+' : tx.type === 'transfer' ? undefined : '-';
   return (
@@ -32,7 +33,7 @@ export function TxRow({
             {(tx.type === 'expense' || tx.type === 'income') && <span>{category?.name ?? 'ללא קטגוריה'}</span>}
             {tx.installment && <span className="tag">תשלום {tx.installment.index}/{tx.installment.total}</span>}
             {tx.source === 'recurring' && <span className="tag">קבוע</span>}
-            {tx.date > today() && <span className="tag future">צפוי</span>}
+            {tx.date > now && <span className="tag future">צפוי</span>}
           </div>
         </span>
         <Money value={tx.amount} sign={sign} className={`amt ${tx.type}`} />

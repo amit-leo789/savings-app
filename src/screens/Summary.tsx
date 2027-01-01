@@ -1,17 +1,20 @@
 import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../lib/db';
-import { averageOfActiveMonths, daysCounted, DEBT_CATEGORY_ID, savingsRate, summarizeMonth, totalsByGroup, type MonthSummary } from '../lib/calc';
+import { averageOfActiveMonths, daysCounted, DEBT_CATEGORY_ID, expectedTotals, happened, projectExpenses, savingsRate, summarizeMonth, totalsByGroup, type MonthSummary } from '../lib/calc';
 import { useDebtAsExpense } from '../lib/useSettings';
-import { daysInMonth, endOfMonth, monthLabel, shiftMonth, today } from '../lib/dates';
+import { daysInMonth, endOfMonth, monthLabel, shiftMonth } from '../lib/dates';
+import { useToday } from '../lib/useToday';
 import { formatMoney } from '../lib/money';
-import { Empty, MonthNav, Segmented } from '../components/ui';
+import { Empty, ExpectedLine, MonthNav, Segmented } from '../components/ui';
 
 const SHORT_MONTHS = ['ינו', 'פבר', 'מרץ', 'אפר', 'מאי', 'יונ', 'יול', 'אוג', 'ספט', 'אוק', 'נוב', 'דצמ'];
 
 export function Summary({ month, setMonth }: { month: string; setMonth: (m: string) => void }) {
   const first = shiftMonth(month, -5);
-  const txs = useLiveQuery(() => db.transactions.where('date').between(`${shiftMonth(month, -6)}-01`, endOfMonth(month), true, true).toArray(), [month]) ?? [];
+  const now = useToday();
+  const allTxs = useLiveQuery(() => db.transactions.where('date').between(`${shiftMonth(month, -6)}-01`, endOfMonth(month), true, true).toArray(), [month]) ?? [];
+  const txs = happened(allTxs, now);
   const categories = useLiveQuery(() => db.categories.toArray(), []) ?? [];
   const groups = useLiveQuery(() => db.groups.toArray(), []) ?? [];
   const [view, setView] = useState<'macro' | 'micro'>('macro');
@@ -38,6 +41,7 @@ export function Summary({ month, setMonth }: { month: string; setMonth: (m: stri
   const maxMacro = Math.max(1, ...macro.map((g) => g.total));
   const maxCol = Math.max(1, ...months.map((m) => Math.max(byMonth.get(m)!.income, byMonth.get(m)!.expenses)));
   const hasAny = cur.income || cur.expenses || cur.saved || cur.debtPaid;
+  const expected = expectedTotals(allTxs.filter((t) => t.date.startsWith(month)), now);
   const avg = averageOfActiveMonths(
     Array.from({ length: 6 }, (_, i) => summarizeMonth(txs.filter((t) => t.date.startsWith(shiftMonth(month, -6 + i))), { debtAsExpense })),
   );
@@ -72,6 +76,7 @@ export function Summary({ month, setMonth }: { month: string; setMonth: (m: stri
           </span>
           <b className={cur.balance < 0 ? 'neg' : 'pos'}>{formatMoney(cur.balance)}</b>
         </div>
+        <ExpectedLine {...expected} />
         {prev.expenses > 0 && cur.expenses > 0 && (
           <p className="small muted" style={{ marginBottom: 0 }}>
             {cur.expenses > prev.expenses
@@ -81,7 +86,7 @@ export function Summary({ month, setMonth }: { month: string; setMonth: (m: stri
         )}
       </div>
 
-      {hasAny ? <Compare month={month} cur={cur} prev={prev} avg={avg} /> : null}
+      {hasAny ? <Compare month={month} now={now} projected={projectExpenses(allTxs, month, now, { debtAsExpense })} cur={cur} prev={prev} avg={avg} /> : null}
 
       <div className="card">
         <h2>לאן הלך הכסף</h2>
@@ -249,16 +254,19 @@ const shekelsOnly = (agorot: number) => formatMoney(Math.round(agorot / 100) * 1
 /** This month against last month and the average of the 6 months before it, plus daily spend and savings rate. */
 function Compare({
   month,
+  now,
+  projected,
   cur,
   prev,
   avg,
 }: {
   month: string;
+  now: string;
+  projected: number;
   cur: MonthSummary;
   prev: MonthSummary;
   avg: { expenses: number; rate: number | null; months: number };
 }) {
-  const now = today();
   const [y, m] = month.split('-').map(Number);
   const allDays = daysInMonth(y, m);
   const days = daysCounted(month, now);
@@ -266,7 +274,6 @@ function Compare({
   const partial = days > 0 && days < allDays;
   const perDay = days ? cur.expenses / days : 0;
   const prevPerDay = prevDays ? prev.expenses / prevDays : 0;
-  const projected = partial ? perDay * allDays : cur.expenses;
   const rate = savingsRate(cur);
   const prevName = monthLabel(shiftMonth(month, -1)).split(' ')[0];
   const avgName = avg.months === 6 ? 'ממוצע חצי השנה הקודמת' : `ממוצע ${avg.months === 1 ? 'החודש' : `${avg.months} החודשים`} הקודמ${avg.months === 1 ? '' : 'ים'}`;

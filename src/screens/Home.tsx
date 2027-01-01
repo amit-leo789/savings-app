@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../lib/db';
-import { summarizeMonth } from '../lib/calc';
+import { expectedTotals, happened, summarizeMonth } from '../lib/calc';
 import { useDebtAsExpense } from '../lib/useSettings';
+import { useToday } from '../lib/useToday';
 import { endOfMonth, longDate, monthLabel, shiftMonth } from '../lib/dates';
 import { formatMoney } from '../lib/money';
 import type { Transaction } from '../lib/types';
 import { TransactionForm } from '../components/TransactionForm';
 import { TxRow } from '../components/TxRow';
-import { Empty, MonthNav } from '../components/ui';
+import { Empty, ExpectedLine, MonthNav } from '../components/ui';
 
 export function Home({ month, setMonth, onImport }: { month: string; setMonth: (m: string) => void; onImport: () => void }) {
   const [editing, setEditing] = useState<Transaction | 'new' | null>(null);
@@ -27,7 +28,9 @@ export function Home({ month, setMonth, onImport }: { month: string; setMonth: (
   const savById = new Map(savings.map((s) => [s.id, `${s.type} ${s.provider}`]));
   const debtById = new Map(debts.map((d) => [d.id, d.name]));
   const debtAsExpense = useDebtAsExpense();
-  const s = summarizeMonth(txs, { debtAsExpense });
+  const now = useToday();
+  const s = summarizeMonth(happened(txs, now), { debtAsExpense });
+  const expected = expectedTotals(txs, now);
 
   const q = filter.trim();
   const shown = q
@@ -54,6 +57,7 @@ export function Home({ month, setMonth, onImport }: { month: string; setMonth: (
       <div className="card hero">
         <div className="label">נשאר החודש</div>
         <div className="big ltr" style={{ textAlign: 'right' }}>{formatMoney(s.balance)}</div>
+        <ExpectedLine {...expected} />
         <div className="hero-grid">
           <div>
             <span>הכנסות</span>

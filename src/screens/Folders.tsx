@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, getSetting, newId, setSetting } from '../lib/db';
-import { debtRemaining, netWorth, savingsDeposited, savingsValue } from '../lib/calc';
+import { debtRemaining, happened, netWorth, savingsDeposited, savingsValue } from '../lib/calc';
 import { longDate, today } from '../lib/dates';
 import { formatMoney } from '../lib/money';
 import { PROVIDERS, SAVINGS_TYPES } from '../lib/defaults';
 import { addTransaction, deleteTransaction } from '../lib/ops';
+import { useToday } from '../lib/useToday';
 import type { Debt, SavingsItem } from '../lib/types';
 import { ConfirmButton, Empty, Field, Money, MoneyInput, Segmented, Sheet } from '../components/ui';
 
@@ -16,9 +17,10 @@ interface Checking {
 
 export function Folders() {
   const savings = useLiveQuery(() => db.savings.toArray(), []) ?? [];
-  const moves = useLiveQuery(() => db.savingsMoves.toArray(), []) ?? [];
+  const now = useToday();
+  const moves = happened(useLiveQuery(() => db.savingsMoves.toArray(), []) ?? [], now);
   const debts = useLiveQuery(() => db.debts.toArray(), []) ?? [];
-  const payments = useLiveQuery(() => db.debtPayments.toArray(), []) ?? [];
+  const payments = happened(useLiveQuery(() => db.debtPayments.toArray(), []) ?? [], now);
   const checking = useLiveQuery(() => getSetting<Checking | null>('checking', null), []);
 
   const [groupBy, setGroupBy] = useState<'type' | 'provider'>('type');

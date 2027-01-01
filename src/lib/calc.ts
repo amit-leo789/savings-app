@@ -54,6 +54,31 @@ export function summarizeMonth(txs: Transaction[], options: SummaryOptions = {})
   return { income, expenses, saved, debtPaid, balance: income - expenses - saved - (options.debtAsExpense ? 0 : debtPaid), byCategory };
 }
 
+/** Entries whose date has arrived. Later ones are only expected and don't count in any total yet. */
+export function happened<T extends { date: string }>(entries: T[], now: string): T[] {
+  return entries.filter((e) => e.date <= now);
+}
+
+/** What is still expected after today: money going out (expenses, savings, debts) and coming in. */
+export function expectedTotals(txs: Transaction[], now: string): { out: number; in: number } {
+  const s = summarizeMonth(txs.filter((t) => t.date > now));
+  return { out: s.expenses + s.saved + s.debtPaid, in: s.income };
+}
+
+/**
+ * Expected expenses for the whole month. Everyday spending continues at its pace so far; recurring items and
+ * installments have known dates, so they count once instead of being multiplied by the pace.
+ */
+export function projectExpenses(txs: Transaction[], month: string, now: string, options: SummaryOptions = {}): number {
+  const [y, m] = month.split('-').map(Number);
+  const inMonth = txs.filter((t) => t.date.startsWith(month));
+  const isFixed = (t: Transaction) => t.source === 'recurring' || t.source === 'installment';
+  const everyday = summarizeMonth(happened(inMonth, now).filter((t) => !isFixed(t)), options).expenses;
+  const known = summarizeMonth(inMonth.filter((t) => isFixed(t) || t.date > now), options).expenses;
+  const days = daysCounted(month, now);
+  return known + (days ? (everyday / days) * daysInMonth(y, m) : 0);
+}
+
 export function savingsValue(item: SavingsItem, moves: SavingsMove[]): number {
   const own = moves.filter((m) => m.savingsId === item.id);
   if (item.manualValue != null && item.manualValueDate) {
