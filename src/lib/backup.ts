@@ -1,5 +1,5 @@
 import { db, setSetting, TABLE_NAMES, type MoneyDB } from './db';
-import { savingsDeposited, savingsValue, debtRemaining, goalTotal } from './calc';
+import { savingsDeposited, savingsValue, debtRemaining, goalTotal, happened } from './calc';
 import { today } from './dates';
 
 const TYPE_LABELS: Record<string, string> = {
@@ -115,8 +115,8 @@ export async function exportExcel(): Promise<void> {
       סוג: s.type,
       'בית השקעות': s.provider,
       שם: s.name ?? '',
-      'סה"כ הופקד (₪)': shekels(savingsDeposited(s, moves)),
-      'שווי (₪)': shekels(savingsValue(s, moves)),
+      'סה"כ הופקד (₪)': shekels(savingsDeposited(s, happened(moves, today()))),
+      'שווי (₪)': shekels(savingsValue(s, happened(moves, today()))),
       'שווי עודכן ידנית ב': s.manualValueDate ?? '',
     })),
   );
@@ -133,7 +133,7 @@ export async function exportExcel(): Promise<void> {
       כיוון: d.direction === 'owe' ? 'אני חייב' : 'חייבים לי',
       מול: d.counterparty ?? '',
       'סכום מקורי (₪)': shekels(d.originalAmount),
-      'נשאר (₪)': shekels(debtRemaining(d, payments)),
+      'נשאר (₪)': shekels(debtRemaining(d, happened(payments, today()))),
       'ריבית %': d.interestRate ?? '',
       'תשלום חודשי (₪)': d.monthlyPayment != null ? shekels(d.monthlyPayment) : '',
       סגור: d.closed ? 'כן' : '',

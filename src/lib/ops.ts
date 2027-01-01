@@ -149,7 +149,8 @@ export function occurrences(r: Recurring, until: string): string[] {
 
 /**
  * Creates the transactions of every active recurring item up to the end of the
- * current month, so this month's fixed expenses show up even before they happen.
+ * current month, so this month's fixed expenses are listed as expected.
+ * Totals leave them out until their date arrives (see `happened` in calc.ts).
  */
 let running: Promise<number> = Promise.resolve(0);
 

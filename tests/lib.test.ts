@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MoneyDB } from '../src/lib/db';
 import { addInstallments, addTransaction, deleteTransaction, generateRecurring, linkStandaloneDebtPayments, stopRecurring } from '../src/lib/ops';
-import { averageOfActiveMonths, daysCounted, DEBT_CATEGORY_ID, debtRemaining, netWorth, savingsRate, summarizeMonth, totalsByGroup } from '../src/lib/calc';
+import { averageOfActiveMonths, daysCounted, DEBT_CATEGORY_ID, debtRemaining, expectedTotals, happened, netWorth, projectExpenses, savingsDeposited, savingsRate, summarizeMonth, totalsByGroup } from '../src/lib/calc';
 import { parseMoney, splitInstallments } from '../src/lib/money';
 import { addMonths, parseDateCell } from '../src/lib/dates';
 import { detectColumns, guessIcon, parseRows, rulePattern } from '../src/lib/importer';
@@ -291,5 +291,43 @@ describe('debt payments logged inside the debt', () => {
     expect(summarizeMonth(txs, { debtAsExpense: true }).expenses).toBe(150000);
     await deleteTransaction(txs[0].id, database);
     expect(await database.debtPayments.get('p1')).toBeUndefined();
+  });
+});
+
+describe('expected (future-dated) transactions', () => {
+  const recurring = { frequency: 'monthly' as const, active: true, createdAt: 0 };
+  const setup = async () => {
+    await database.savings.add({ id: 's', type: 'קרן', provider: 'חברה', createdAt: 0 });
+    await database.recurring.bulkAdd([
+      { ...recurring, id: 'r1', description: 'קבועה', type: 'expense', amount: 100000, startDate: '2027-01-10' },
+      { ...recurring, id: 'r2', description: 'הפקדה', type: 'saving', savingsId: 's', amount: 20000, startDate: '2027-01-15' },
+      { ...recurring, id: 'r3', description: 'הכנסה', type: 'income', amount: 500000, startDate: '2027-01-10' },
+    ]);
+    await addTransaction({ date: '2027-01-01', amount: 3200, type: 'expense', description: 'קנייה', source: 'manual' }, database);
+    await generateRecurring('2027-01-01', database);
+    return database.transactions.toArray();
+  };
+
+  it('come off the balance only on their date', async () => {
+    const txs = await setup();
+    const at = (now: string) => ({ balance: summarizeMonth(happened(txs, now)).balance, ...expectedTotals(txs, now) });
+    expect(at('2027-01-09')).toEqual({ balance: -3200, out: 120000, in: 500000 });
+    expect(at('2027-01-10')).toEqual({ balance: 396800, out: 20000, in: 0 });
+    expect(at('2027-01-15')).toEqual({ balance: 376800, out: 0, in: 0 });
+  });
+
+  it('expected deposits join the savings total only on their date', async () => {
+    await setup();
+    const item = (await database.savings.get('s'))!;
+    const moves = await database.savingsMoves.toArray();
+    expect(savingsDeposited(item, happened(moves, '2027-01-14'))).toBe(0);
+    expect(savingsDeposited(item, happened(moves, '2027-01-15'))).toBe(20000);
+  });
+
+  it('the month projection counts fixed expenses once and everyday spending at its pace', async () => {
+    const txs = await setup();
+    expect(projectExpenses(txs, '2027-01', '2027-01-01')).toBe(100000 + 3200 * 31);
+    expect(projectExpenses(txs, '2027-01', '2027-01-10')).toBe(100000 + 320 * 31);
+    expect(projectExpenses(txs, '2027-01', '2027-02-01')).toBe(103200);
   });
 });
